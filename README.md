@@ -1,2 +1,85 @@
 # Z63-Ultra-Loader
-Z63-Ultra 项目的 Loader 部分。Loader 写入固件 EG 区域内，负责将 BOOT.BIN 引导至机内运行。只需要向机内 EG 写入该 Loader 即可实现加载卡内插件。
+
+> [!important]
+> 该 Loader 有两种加载方式。
+> 1. 通过 ZFlashKit，使用 CFB 卡加载 SAPP 直接写入机内 NOR 芯片的 EG 固件区域。
+> 2. 通过仓库内解包工具对官方固件解包、将 Loader 写入至固件的 EG 部分，重新封包后，使用机内的固件升级程序进行升级。该方法不要求 CFB 卡。
+>
+> 本仓库直接提供第一种加载方式的 zplugin 二进制文件，对于第二种方式，本仓库只提供对于原版固件的二进制差分文件，您可以 [从差分恢复完整固件](#从差分恢复完整固件)。
+> 该 Loader 支持 CFB 卡和 SD 卡。
+
+Z63-Ultra 的卡载引导器和离线固件工具，当前支持 Nikon Z6III C2.01。Loader 嵌入 EG，收到原厂挂卡事件后异步打开卡根目录下的 `FENESTRA/BOOT.BIN`。每轮先尝试 A 槽 CFexpress，再尝试 B 槽 SD。
+
+本仓库负责到 BOOT 入口交接为止。Core、Port、插件与卡上资源由运行时项目提供。所有命令只处理本地文件，不连接相机，不写机身 Flash。EG 中的卡载引导器和尼康独立的 NOR LOADER 分区是两个不同组件。
+
+- [从原版固件到 Loader、zplugin 和更新包](docs/build.md)
+- [双卡启动、控制页与 BOOT ABI](docs/card-payload.md)
+- [C2.01 地址配置](profiles/z63-c201.toml) · [参考产物及验证范围](docs/verification.md)
+
+## 从差分恢复完整固件
+
+适用于 **Nikon Z6III C2.01**。只需要 Python 3.11 或更高版本的标准库，无需 RSA 密钥、LLVM 或解包工具。整个合成过程在电脑上完成。
+
+1. 在 [v0.1.0 Release](https://github.com/Make-Z63-Great-Again/Z63-Ultra-Loader/releases/tag/v0.1.0) 下载源码压缩包和 `z63-c201.z63diff`，解压源码。走差分路线只需要这两项。`.zplugin` 供 ZFlashKit 使用。
+2. 从尼康获取原版 C2.01 更新文件 `Z6_3_0201.bin`。把它和 `z63-c201.z63diff` 放在解压后的 `loader.py` 同一目录。
+3. 在该目录打开终端，按操作系统执行下面的一条命令。默认输出到新文件 `restored/Z6_3_0201.bin`，保留原版文件。若输出文件已存在，请更换输出路径。
+
+**macOS / Linux**
+
+```sh
+python3 loader.py apply --profile profiles/z63-c201.toml \
+  --original Z6_3_0201.bin --patch z63-c201.z63diff \
+  --output restored/Z6_3_0201.bin
+```
+
+**Windows PowerShell**
+
+```powershell
+py -3 loader.py apply --profile profiles/z63-c201.toml --original Z6_3_0201.bin --patch z63-c201.z63diff --output restored/Z6_3_0201.bin
+```
+
+工具会核对原版文件、差分校验和、记录边界及合成结果。成功后，请将终端输出的 `modified_sha256` 与下表最后一行对照。任一校验失败或摘要不同，请停止使用该文件。
+
+| v0.1.0 文件 | SHA-256 |
+|---|---|
+| 原厂 C2.01 更新包 | `2369c01dcc194c1b9517e91ad2ee8bab8ff03cf52635473404ce8553b59ce131` |
+| z63-c201.z63diff | `489af27a78526cdfa40eb6914274e81ba6765dc3b77a1b54233e1aaf26f08619` |
+| restored/Z6_3_0201.bin | `7d53e82e3e8467e4d71f34fbacc01c8fc3f75fbd44b4b98a31dee2adc994ba2b` |
+
+> [!WARNING]
+> 合成的文件是修改版固件，版本号仍为 C2.01。校验通过仅证明文件与本次发布的目标一致。机身可能拒绝同版本升级。请勿将差分文件直接交给机身升级程序。运行时和插件需另外准备，部分 Port 组合曾出现关机后无法再次开机，详见[验证边界](docs/verification.md#真机验证边界)。
+
+开发者可通过 [loader.py diff 生成差分](docs/build.md#完整固件二进制差分)。
+
+## 快速验证
+
+需要 Python 3.11+ 和 LLVM，命令行应可找到 `clang`、`ld.lld`、`llvm-objcopy`、`llvm-nm`。请自行准备原厂 C2.01 更新包和本地 RSA 密钥文件。已有原版 EG 时，[单独构建](docs/build.md#构建-loader)无需密钥。
+
+以下为 macOS / Linux 示例。在仓库根目录运行。将环境变量 `STOCK`、`KEY`、`OUT` 分别设为原厂更新包路径、PEM 路径、尚不存在的输出目录。建议将输出放在仓库外。
+
+```sh
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install -r tools/fm-tools/requirements.txt
+python tools/verify_release.py --profile profiles/z63-c201.toml \
+  --package "$STOCK" --rsa-key "$KEY" --output "$OUT"
+```
+
+脚本依次解包、编译、生成补丁、分别通过裸二进制和补丁生成 EG，再逐字节比对两个 EG。通过后会验证原厂无修改往返，换入新 EG，重封包并重新解包核对全部组件。最后自动生成 z63-c201.z63diff 并用原件还原 restored.bin，逐字节比对重封包结果。最终报告为 `$OUT/verify.json`。离线校验无法保证相机接受同版本更新，也不验证任意第三方 BOOT 的行为。
+
+## 目录
+
+| 路径 | 职责 |
+|---|---|
+| `loader.py` | 命令行入口，运行 `python loader.py --help` 查看子命令 |
+| `profiles/` | 机型、版本、原厂文件摘要、地址与事件号 |
+| `src/`、`include/` | AArch64 引导器、卡 I/O、容器解析及交接接口 |
+| `host/` | LLVM 编译、补丁生成与回放、EG 校验和修改 |
+| `tools/fm-tools/` | NG 固件包解包和重封包库 |
+| `tests/` | 合成样本、C 读取器与错误输入测试 |
+
+## 来源和许可
+
+Loader 源码、相关头文件、工具和接口文档基于 [Z63-Ultra/fenestra-z6iii 的 21098a6](https://github.com/Z63-Ultra/fenestra-z6iii/tree/21098a6)，沿用 [CC BY-NC-SA 4.0](LICENSE)。本地改动包括双卡启动、异步调度、分块读取、关机取消、独立构建和 EG 文件处理。文档从原项目的 card-payload.md 与 C201-EG.md 整理而来，按当前实现更新。
+
+`tools/fm-tools` 保留 Ying 的 [MIT 许可](tools/fm-tools/LICENSE)，本仓库的原版身份目录仅包含 C2.01。不要提交厂商固件、解包目录、密钥、机身备份或构建产物。

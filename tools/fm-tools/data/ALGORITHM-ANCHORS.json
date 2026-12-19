@@ -1,0 +1,35 @@
+{
+  "source_commit": "dbf99f5ef00f7e04c6cebb5e7e8795ff1a8757e5",
+  "source_EG_SHA256": "736ceaacdd63dc233e51d68beb85378242788e2467773e762b038b2f41c47fda",
+  "anchors": {
+    "rom_prefix": {
+      "prefix_hex": "773334c04a5c05bb9e781f7b96c1b3d7",
+      "bytes": 32,
+      "sha256": "5267966568474a1109d6401b468823480be670ea9f9e2893c0bfda01bfe984eb"
+    },
+    "seed": {
+      "prefix_hex": "138c3f279ade6b59",
+      "bytes": 8,
+      "sha256": "74a0e9d7f5aefabf2c2a3de99f0f14486d58a3248ce68cae8ea370cc32d0df84"
+    },
+    "first": {
+      "prefix_hex": "c1bf6d0d59c5139d83616b4fc77f3d3d",
+      "bytes": 256,
+      "sha256": "d13fee2ac88df8212c08fed12e11a7c5d20a23fbb14ae8f08f8c96f232f2a672"
+    },
+    "second": {
+      "prefix_hex": "a7bcc9ad91df85e5d478d517467c294c",
+      "bytes": 256,
+      "sha256": "e191ac095f2bb26c97fab2ce18f23cc36460d2f68fb3947841262c02e1a42069"
+    }
+  },
+  "model": "Z6_3",
+  "selector": 1108,
+  "scope": "program fixed algorithm constants; every full value must be extracted and hash-checked in the EG recovered in this invocation",
+  "parameters_code": {
+    "prefix_hex": "48cb865200118052e86ba6720000a872818a8052e2230091e80700f9",
+    "bytes": 28,
+    "sha256": "591303e45c2141c9da2c4f99c43a295ae5d2f9d04aad4dd1b98128cbaa845a98",
+    "meaning": "original MOVZ/MOVK model construction, MOVZ w1 selector, stack parameter store; BL follows"
+  }
+}

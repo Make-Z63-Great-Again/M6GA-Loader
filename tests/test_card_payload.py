@@ -1,0 +1,87 @@
+"""Host packer and real C transport tests using synthetic files."""
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+import zlib
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT/'host'))
+from card_payload import ADDRESS, CAPACITY, HEADER, HEADER_MAX, HEADER_PREFIX, crc32_file, pack, parse_header
+
+
+class CardPayloadTests(unittest.TestCase):
+    def test_format_and_bounds(self):
+        image = bytes.fromhex('1f2003d5c0035fd6')
+        prefix = struct.pack('<4sIIII',b'FNB3',24,8,4,0)
+        crc = zlib.crc32(image,zlib.crc32(prefix)) & 0xffffffff
+        packed = pack(image,4)
+        self.assertEqual(packed,prefix+struct.pack('<I',crc)+image)
+        self.assertEqual(crc32_file(packed),crc)
+        parsed = parse_header(packed)
+        self.assertEqual((parsed['magic'],parsed['header_bytes'],parsed['image_bytes'],parsed['entry_offset'],parsed['flags'],parsed['image']),
+                         ('FNB3',24,8,4,0,image))
+        # Forward-compatible extended FNB3 header with advisory upper flag.
+        extra = b'META1234'
+        ext = pack(image,4,flags=0x00010000,extra_header=extra)
+        parsed_ext = parse_header(ext)
+        self.assertEqual((parsed_ext['header_bytes'],parsed_ext['flags'],parsed_ext['extra_header'],parsed_ext['image']),
+                         (32,0x00010000,extra,image))
+        # Corrupting extra header bytes or flags breaks CRC.
+        bad_extra = bytearray(ext); bad_extra[26] ^= 1
+        with self.assertRaises(ValueError):
+            parse_header(bytes(bad_extra))
+        # Mandatory lower flags fail closed (bit 1 is unknown; bit 0 requires FPI1 header).
+        mand = pack(image,4,flags=2,allow_mandatory_flags=True)
+        with self.assertRaises(ValueError):
+            parse_header(mand)
+        with self.assertRaises(ValueError):
+            pack(image,4,flags=2)
+        with self.assertRaises(ValueError):
+            pack(image,4,flags=1)
+        with self.assertRaises(ValueError):
+            pack(image,4,extra_header=b'12')
+        with self.assertRaises(ValueError):
+            pack(image,4,extra_header=bytes(HEADER_MAX - HEADER.size + 4))
+        # Legacy FNB1 and pre-release draft FNB2 magics are rejected.
+        for bad_magic in (b'FNB1', b'FNB2'):
+            with self.assertRaises(ValueError):
+                parse_header(bad_magic + packed[4:])
+        for entry in (-4,2,8):
+            with self.assertRaises(ValueError):
+                pack(image,entry)
+        for size in (3,CAPACITY+1):
+            with self.assertRaises(ValueError):
+                pack(bytes(size),0)
+        header = (ROOT/'include/fenestra_card_payload.h').read_text(encoding='ascii')
+        self.assertIn(f'FX_CARD_PAYLOAD_ADDRESS {ADDRESS:#x}',header)
+        self.assertIn(f'FX_CARD_PAYLOAD_CAPACITY {CAPACITY:#x}',header)
+        self.assertIn(f'FX_CARD_PAYLOAD_HEADER_BYTES {HEADER.size}u',header)
+        self.assertIn(f'FX_CARD_PAYLOAD_HEADER_MAX {HEADER_MAX}u',header)
+
+    def test_native_reader_and_packer(self):
+        compiler = shutil.which('clang') or shutil.which('gcc')
+        if not compiler:
+            self.fail('Clang or GCC is required for the card reader fixture')
+        build = ROOT/'build'
+        build.mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix='card-payload-',dir=build) as tmp:
+            folder = Path(tmp)
+            binary = folder/'fixture.exe'
+            compiled = subprocess.run([compiler,'-std=c11','-Wall','-Wextra','-Werror','-Wconversion',
+                '-Wshadow','-I','include','src/card_payload.c','src/memory.c','tests/card_payload_fixture.c',
+                '-o',str(binary)],cwd=ROOT,capture_output=True,text=True,timeout=120)
+            self.assertEqual(compiled.returncode,0,compiled.stdout+compiled.stderr)
+            fixture = subprocess.run([str(binary)],cwd=ROOT,capture_output=True,text=True,timeout=10)
+            self.assertEqual(fixture.returncode,0,fixture.stdout+fixture.stderr)
+            raw, card_file = folder/'entry.raw',folder/'BOOT.BIN'
+            image = bytes.fromhex('c0035fd6')
+            raw.write_bytes(image)
+            from card_payload import write
+            write(raw, 0, card_file)
+            self.assertEqual(card_file.read_bytes(), pack(image, 0))
+            with self.assertRaises(FileExistsError):
+                write(raw, 0, card_file)

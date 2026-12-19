@@ -1,0 +1,50 @@
+{
+  "source_commit": "dbf99f5ef00f7e04c6cebb5e7e8795ff1a8757e5",
+  "source": "REPACK-RESULTS.json / complete source identities; lookup only, not decryption material",
+  "packages": [
+    {
+      "id": "Z63-201",
+      "model": "Nikon Z6III",
+      "version": "2.01",
+      "bytes": 117641453,
+      "sha256": "2369c01dcc194c1b9517e91ad2ee8bab8ff03cf52635473404ce8553b59ce131",
+      "components": [
+        {
+          "name": "ex2010_0200a0.bi",
+          "absolute_start": 816,
+          "bytes": 524290,
+          "sha256": "41149887a9d47f82d67694e7bfaa86bb40c9f3a48709ee988904e6558921ee56",
+          "CRC16_residue": 0
+        },
+        {
+          "name": "_tpj01_0210.bin",
+          "absolute_start": 525106,
+          "bytes": 57346,
+          "sha256": "689f80feb0d271d73ac719e0c5872cfc0dac643097e528b6a1b156d4c55efe1a",
+          "CRC16_residue": 0
+        },
+        {
+          "name": "eg2010_0201i0.bi",
+          "absolute_start": 582452,
+          "bytes": 88830367,
+          "sha256": "d78e4d0358f550d9f3a3a9da3a8beee314a3b90de8bcc13117e029f7821cf252",
+          "CRC16_residue": 0
+        },
+        {
+          "name": "vr2010_010000.bi",
+          "absolute_start": 89412819,
+          "bytes": 838664,
+          "sha256": "98bbe43f8d19875f114ce05417d5f3447bf75d4ac5009027dd00bc4dcb709f56",
+          "CRC16_residue": 0
+        },
+        {
+          "name": "li2010_0201i0.bi",
+          "absolute_start": 90251483,
+          "bytes": 27389954,
+          "sha256": "46256bb91ceb890f6c0e2d302610749662470d4362d1785429ce1f57d2b70321",
+          "CRC16_residue": 0
+        }
+      ]
+    }
+  ]
+}

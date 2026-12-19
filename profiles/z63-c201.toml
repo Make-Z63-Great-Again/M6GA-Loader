@@ -1,0 +1,40 @@
+# Nikon Z6III C2.01. Addresses are virtual addresses, not file offsets.
+model = "Z6III"
+firmware = 0x00020001
+package = "Z6_3_0201.bin"
+package_sha256 = "2369c01dcc194c1b9517e91ad2ee8bab8ff03cf52635473404ce8553b59ce131"
+member = "eg2010_0201i0.bi"
+member_sha256 = "d78e4d0358f550d9f3a3a9da3a8beee314a3b90de8bcc13117e029f7821cf252"
+body_bytes = 88830365
+base = 0x40160000
+arena = 0x401a0000
+loader = 0x401fd000
+control = 0x401ff000
+dispatch = 0x40d66ef0
+original_word = 0xa9bc67fe
+dispatch_sha256 = "305e1a78a035b8a30156b6c821947e2f9f11b2b92e205cce9dbe6f7998840714"
+
+[native]
+DELAY = 0x4018ddc8
+TASK_CREATE = 0x4018afb8
+TASK_RESUME = 0x4018b53c
+ALLOCATE = 0x40d32d00
+FREE = 0x40d32d40
+OPEN = 0x402e3674
+READ = 0x402e3774
+CLOSE = 0x402e36d4
+MAP = 0x40170194
+UNMAP = 0x401701c8
+ATTRIBUTES = 0x401706ac
+INVALIDATE_ALL = 0x401707c8
+CREATE_2ND = 0x1
+INIT_2ND = 0x6
+ALL_APP_READY = 0x12
+APP_READY_SYNC = 0x13
+APP_READY = 0x14
+SHUTDOWN = 0x8
+CARD_MOUNT = 0x19
+DRIVE_INDEX = 0x4090cbb4
+DRIVE_STATUS = 0x4090cb54
+MMU_CONTEXT = 0xa04edb048
+SEEK = 0x402e384c
