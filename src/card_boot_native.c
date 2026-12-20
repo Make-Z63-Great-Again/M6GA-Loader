@@ -109,9 +109,10 @@ int32_t fx_card_boot_open(void *context,const char *path,uint32_t mode) {
 #if defined(FX_Z63_DIAG) || defined(FX_Z63_MOUNT_ONLY)
 /* Dedicated whole cache lines, shared by neither the caller nor the allocator.
  * C2.01 Z63RT card_receive uses this same cache maintenance on both sides. */
-static void sync_card_rx(uint8_t *p) {
+static void sync_card_rx(uint8_t *p, uint32_t bytes) {
+    const uint32_t span=(bytes+63u)&~63u;
     __asm__ volatile("dsb sy" ::: "memory");
-    for (unsigned off=0; off<2048; off+=64)
+    for (uint32_t off=0; off<span; off+=64)
         __asm__ volatile("dc civac,%0" :: "r"(p+off) : "memory");
     __asm__ volatile("dsb sy" ::: "memory");
 }
@@ -123,14 +124,14 @@ uint32_t fx_card_boot_read_native(void *unused,int32_t fd,void *buffer,uint32_t 
     Z63NativeCardRead read=NATIVE(FX_BOOT_READ,Z63NativeCardRead);
 #if defined(FX_Z63_DIAG) || defined(FX_Z63_MOUNT_ONLY)
     if (!actual || !buffer || fd<0 || !bytes || bytes>65536u) return 0x80000001u;
-    _Alignas(512) uint8_t rx[2048];
+    _Alignas(512) uint8_t rx[16384];
     *actual=0;
     while (*actual<bytes) {
         uint32_t ask=bytes-*actual, got=0;
         if (ask>sizeof(rx)) ask=sizeof(rx);
-        sync_card_rx(rx);
+        sync_card_rx(rx,ask);
         uint32_t rc=read(fd,rx,ask,&got);
-        sync_card_rx(rx);
+        sync_card_rx(rx,ask);
         if (rc || got>ask) return rc ? rc : FX_BOUNDS;
         memcpy((uint8_t *)buffer+*actual,rx,got);
         *actual+=got;
