@@ -1,4 +1,6 @@
-# Z63-Ultra-Loader
+# M6GA-Loader
+
+使用 Z63RT 的用户请先更新卡上的 [Runtime v0.1.1](https://github.com/Make-Z63-Great-Again/z63-runtime/releases/tag/v0.1.1)。旧版 BOOT 校验特定 Loader 的摘要，无法加载新版 Loader 上的运行时。
 
 > [!important]
 > 该 Loader 有两种加载方式。
@@ -20,7 +22,7 @@ Z63-Ultra 的卡载引导器和离线固件工具，当前支持 Nikon Z6III C2.
 
 适用于 **Nikon Z6III C2.01**。只需要 Python 3.11 或更高版本的标准库，无需 RSA 密钥、LLVM 或解包工具。整个合成过程在电脑上完成。
 
-1. 在 [v0.1.0 Release](https://github.com/Make-Z63-Great-Again/Z63-Ultra-Loader/releases/tag/v0.1.0) 下载源码压缩包和 `z63-c201.z63diff`，解压源码。走差分路线只需要这两项。`.zplugin` 供 ZFlashKit 使用。
+1. 在 [v0.1.1 Release](https://github.com/Make-Z63-Great-Again/M6GA-Loader/releases/tag/v0.1.1) 下载源码压缩包和 `z63-c201.z63diff`，解压源码。走差分路线只需要这两项。`.zplugin` 供 ZFlashKit 使用。
 2. 从尼康获取原版 C2.01 更新文件 `Z6_3_0201.bin`。把它和 `z63-c201.z63diff` 放在解压后的 `loader.py` 同一目录。
 3. 在该目录打开终端，按操作系统执行下面的一条命令。默认输出到新文件 `restored/Z6_3_0201.bin`，保留原版文件。若输出文件已存在，请更换输出路径。
 
@@ -40,11 +42,11 @@ py -3 loader.py apply --profile profiles/z63-c201.toml --original Z6_3_0201.bin 
 
 工具会核对原版文件、差分校验和、记录边界及合成结果。成功后，请将终端输出的 `modified_sha256` 与下表最后一行对照。任一校验失败或摘要不同，请停止使用该文件。
 
-| v0.1.0 文件 | SHA-256 |
+| v0.1.1 文件 | SHA-256 |
 |---|---|
 | 原厂 C2.01 更新包 | `2369c01dcc194c1b9517e91ad2ee8bab8ff03cf52635473404ce8553b59ce131` |
-| z63-c201.z63diff | `489af27a78526cdfa40eb6914274e81ba6765dc3b77a1b54233e1aaf26f08619` |
-| restored/Z6_3_0201.bin | `7d53e82e3e8467e4d71f34fbacc01c8fc3f75fbd44b4b98a31dee2adc994ba2b` |
+| z63-c201.z63diff | `d841b148a3993e3412fc0dc4ed86e133f3e7e427bd63e068f21360e02aafe7db` |
+| restored/Z6_3_0201.bin | `0ec9a34a0ea6609321d486399349ea158af4724f37827a3cc57fa3a60f110420` |
 
 > [!WARNING]
 > 合成的文件是修改版固件，版本号仍为 C2.01。校验通过仅证明文件与本次发布的目标一致。机身可能拒绝同版本升级。请勿将差分文件直接交给机身升级程序。运行时和插件需另外准备，部分 Port 组合曾出现关机后无法再次开机，详见[验证边界](docs/verification.md#真机验证边界)。

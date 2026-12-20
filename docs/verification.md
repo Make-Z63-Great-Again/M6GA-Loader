@@ -20,13 +20,15 @@ python tools/check_public_export.py
 
 | 产物 | 字节 | SHA-256 |
 |---|---:|---|
-| bootstrap.bin | 7,208 | `5c7ea85e78538b4724353a87bcaa8e1e0aa50e8424e6737185022d75b79c0dce` |
-| z63-ultra-c201-loader.zplugin | 27,934 | `9f27b911201f86cd31d5ff98bf35fadbe47f983c70702c56914949b3750db2e6` |
-| 两条路径生成的 EG 成员 | 88,830,367 | `899094448264a23507f6da4491fcd9e5bade921616a555580e15f066bc7dc8b0` |
-| 重封包更新文件 | 117,641,453 | `7d53e82e3e8467e4d71f34fbacc01c8fc3f75fbd44b4b98a31dee2adc994ba2b` |
+| bootstrap.bin | 7,228 | `b4f07d931b84d1ee68c94abd3cbd9ca2a1b68e7c1dff3b9fb8afaf7568267538` |
+| z63-ultra-c201-loader.zplugin | 27,923 | `6328b6801d06ac4ef7a7abc90bc85e9dc81654d011f930bf861c1f9837a4de7c` |
+| 两条路径生成的 EG 成员 | 88,830,367 | `ed583caaf40258509eba807bb3f611a0b8785105b8c1f74f0f33c1f1df4450de` |
+| 重封包更新文件 | 117,641,453 | `0ec9a34a0ea6609321d486399349ea158af4724f37827a3cc57fa3a60f110420` |
 
-Loader 容量 8,192 字节，余量 984 字节。v6 补丁包含 664 条变化记录。新 EG 尾部 CRC16 为 0x2c65。原包无修改往返逐字节一致，EX、TPJ、VR、LI 均保持不变。
+Loader 容量 8,192 字节，余量 964 字节。v6 补丁包含 663 条变化记录。新 EG 尾部 CRC16 为 0x1cca。原包无修改往返逐字节一致，EX、TPJ、VR、LI 均保持不变。
+
+v0.1.1 使用 16 KiB 读取缓冲区。QEMU 虚拟 A 槽使用 64 GiB exFAT 镜像，Z63RT v0.1.1 成功加载五个插件并进入 shutdown。未验证真机启动速度。
 
 ## 真机验证边界
 
-同字节 Loader 的历史测试已观察到 B 槽 SD 卡上的最小 BOOT 入口日志，以及兼容 BOOT 交接给另一套运行时的成功记录。兼容层和插件独立提供。部分 Fenestra Port 组合曾出现软关机后无法重新开机，尚未定位具体原因。本仓库的离线测试不覆盖机身更新、充电、休眠或唤醒。建议分别记录无卡、单 A、单 B、双卡、损坏 BOOT、冷启动和软关机唤醒的结果，避免用单一 READY 标志判断整机正常。
+v0.1.0 Loader 的历史测试已观察到 B 槽 SD 卡上的最小 BOOT 入口日志，以及兼容 BOOT 交接给另一套运行时的成功记录。兼容层和插件独立提供。部分 Fenestra Port 组合曾出现软关机后无法重新开机，尚未定位具体原因。本仓库的离线测试不覆盖机身更新、充电、休眠或唤醒。建议分别记录无卡、单 A、单 B、双卡、损坏 BOOT、冷启动和软关机唤醒的结果，避免用单一 READY 标志判断整机正常。
