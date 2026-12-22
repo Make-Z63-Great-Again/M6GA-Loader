@@ -17,7 +17,7 @@ class CardPayloadTests(unittest.TestCase):
     def test_mmu_roots(self):
         with tempfile.TemporaryDirectory() as tmp:
             exe = Path(tmp)/'mmu'
-            subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror', '-Wconversion',
+            subprocess.run([shutil.which('clang') or 'cc', '-std=c11', '-Wall', '-Wextra', '-Werror', '-Wconversion',
                             '-Iinclude', '-Isrc', 'tests/mmu_fixture.c', '-o', exe], cwd=ROOT, check=True)
             subprocess.run([exe], check=True)
 

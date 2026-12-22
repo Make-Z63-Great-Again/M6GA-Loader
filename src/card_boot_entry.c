@@ -59,6 +59,8 @@ enum {
     MOUNT_MS = 5000u,
 #ifdef FX_Z63_ASYNC_BOOT
     MOUNT_CONFIRM_MS = 500u,
+    MOUNT_SETTLE_MS = 100u,
+    MOUNT_POLL_MS = 20u,
 #else
     MOUNT_CONFIRM_MS = 100u,
 #endif
@@ -264,7 +266,7 @@ static int powered(void) {
         !*(volatile const uint8_t *)(state+13u);
 }
 
-/* Use the native read-only drive status at most once after APP_READY.
+/* Native drive status: a name lookup and one state byte, no service call.
  * Never open a file merely because the UI appeared. */
 static int drive_ready(char letter) {
     const char spec[3]={letter,':',0};
@@ -368,20 +370,18 @@ static int32_t open_payload(void *context,const char *path,uint32_t mode) {
 #else
 #ifdef FX_BOOT_Z63
 /* Called only for the initial BOOT.BIN, after the stock mount latch and
- * confirmation. Never move to another card after accepting a descriptor. */
+ * confirmation. Six A/B passes keep the last try 1.1 s after the mount, as before
+ * the shorter settle time, for a BOOT.BIN on a slower second card.
+ * Never move to another card after accepting a descriptor. */
 static int32_t open_payload(void *context, const char *path, uint32_t mode) {
     FxCardBootDrive *card = context;
-    char sd_path[] = FX_BOOT_PAYLOAD_PATH;
-    sd_path[0] = 'B';
-    for (unsigned pass = 0; pass < 4; ++pass) {
-        if (pass && fx_card_boot_wait_ms(context, 200u) != FX_OK) break;
+    char name[] = FX_BOOT_PAYLOAD_PATH;
+    (void)path;
+    for (unsigned n = 0; n < 12u; ++n) {
+        if (n && !(n & 1u) && fx_card_boot_wait_ms(context, 200u) != FX_OK) break;
         if (worker_mount_state(context) != FX_CARD_MOUNT_READY) break;
-        card->drive = 'A';
-        int32_t fd = fx_card_boot_open(context, path, mode);
-        if (fd >= 0) return fd;
-        if (worker_mount_state(context) != FX_CARD_MOUNT_READY) break;
-        card->drive = 'B';
-        fd = fx_card_boot_open(context, sd_path, mode);
+        name[0] = card->drive = (char)('A' + (n & 1u));
+        int32_t fd = fx_card_boot_open(context, name, mode);
         if (fd >= 0) return fd;
     }
     return -1;
@@ -495,11 +495,14 @@ retry_mount:
 #ifdef FX_Z63_ASYNC_BOOT
     /* Nothing has been read yet. Yield to a later mount without leaving
      * a spinning task. Pair with the dispatcher's store then phase recheck. */
-    if (result==FX_EMPTY && !atomic_load(CTRL_W(alias,20u))) {
+    uint32_t open_gate=FX_BOOT_GATE_START_OPEN;
+    if (result==FX_EMPTY && atomic_compare_exchange_strong(CTRL_W(alias,4u),&open_gate,0u)) {
+        /* Leave the gate clear so that any later boot event can start again. */
         atomic_store(CTRL_W(alias,0u),0u);
         if (!atomic_load(CTRL_W(alias,48u))) return;
         uint32_t idle=0;
         if (!atomic_compare_exchange_strong(CTRL_W(alias,0u),&idle,STARTED)) return;
+        atomic_fetch_or(CTRL_W(alias,4u),FX_BOOT_GATE_START_OPEN);
         goto retry_mount;
     }
     uint32_t gate=atomic_load(GATE_R);

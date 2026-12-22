@@ -1,11 +1,11 @@
 # Z6III C2.01 与 WonderLantern 的兼容性
 
-参照 [Fenestra release/v1.0 的 00c83d8](https://github.com/WonderLantern/Fenestra/tree/00c83d8ad6c945468fa0c7f3d3d7bc4a3ea5d747)。下表描述当前源码构建。已发布的 M6GA v0.1.1 只交接旧身份。
+参照 [Fenestra release/v1.0 的 00c83d8](https://github.com/WonderLantern/Fenestra/tree/00c83d8ad6c945468fa0c7f3d3d7bc4a3ea5d747)。下表描述 v0.1.3。v0.1.2 起交接完整身份，v0.1.1 只交接旧身份。
 
 | 项目 | WonderLantern | M6GA |
 |---|---|---|
 | 交接 | FNB3、PIE、Loader ABI 3 | 相同，控制页还使用额外启动状态位 |
-| 启动 | 多个早期事件，等待加载进度 | 先交还原厂处理，五个应用阶段与挂载事件可触发异步任务，读卡前检查电源、UI 和挂载状态 |
+| 启动 | 多个早期事件，等待加载进度 | 先交还原厂处理，五个应用阶段与挂载事件可触发异步任务，读卡前检查电源、UI 和挂载状态，确认时间约 100 ms 或 500 ms |
 | 卡槽 | Z6III 固定 A | 每轮先 A 再 B，打开 BOOT 后锁定盘符 |
 | EG 身份 | 完整组件 | 完整组件 P_D78E4D |
 | 文件读取 | 直接使用上游配置的原厂文件接口 | 保留 C2.01 现有接口、长度检查和 16 KiB 对齐缓冲 |
@@ -18,7 +18,9 @@
 
 分别构建上游 card-core、z63-c201 card-port 和本仓库双卡 Loader。每次只在模拟卡根目录放一套运行时。读取控制页 +20 和 +24，不能只根据 phase=4 判断成功。
 
-| 测试组合 | 本轮 QEMU 虚拟 A 槽结果 |
+以下为 v0.1.2 的记录。v0.1.3 的结果见 [verification.md](verification.md)。
+
+| 测试组合 | QEMU 虚拟 A 槽结果 |
 |---|---|
 | 原 M6GA v0.1.1 与上游 BOOT、Port | 阶段 3，结果 12，未找到预期 Port |
 | 上游 Loader 和上游 BOOT、Port | 阶段 8，结果 0 |
@@ -40,4 +42,4 @@
 
 对照工具比较公共头、结果码、控制页字段、原厂 MMU 入口、DDR 上下界和交接身份。主机单元测试另行覆盖页表回滚、异常挂载及超时。模拟关机成功仅代表该次 QEMU 到达 shutdown。
 
-使用同一上游 Fenestra 卡镜像，约第 5 秒发出 OFF 时，本版和上游参考版均在 45 秒内未进入 shutdown。约第 12 秒发出 OFF 的本版测试通过。可用 --dwell 5 复测早关机。该现象原因未确定。
+v0.1.2 发布时，使用同一上游 Fenestra 卡镜像，约第 5 秒发出 OFF 后，本仓库和上游的 Loader 均在 45 秒内未进入 shutdown。v0.1.3 测试换用 Windows 上的另一份 QEMU 构建，v0.1.2 和 v0.1.3 都能在约 6 秒内关机，没有复现，原因仍未确定。可用 --dwell 5 复测。
