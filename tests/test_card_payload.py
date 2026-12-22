@@ -14,6 +14,13 @@ from card_payload import ADDRESS, CAPACITY, HEADER, HEADER_MAX, HEADER_PREFIX, c
 
 
 class CardPayloadTests(unittest.TestCase):
+    def test_mmu_roots(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = Path(tmp)/'mmu'
+            subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror', '-Wconversion',
+                            '-Iinclude', '-Isrc', 'tests/mmu_fixture.c', '-o', exe], cwd=ROOT, check=True)
+            subprocess.run([exe], check=True)
+
     def test_format_and_bounds(self):
         image = bytes.fromhex('1f2003d5c0035fd6')
         prefix = struct.pack('<4sIIII',b'FNB3',24,8,4,0)
@@ -61,6 +68,15 @@ class CardPayloadTests(unittest.TestCase):
         self.assertIn(f'FX_CARD_PAYLOAD_CAPACITY {CAPACITY:#x}',header)
         self.assertIn(f'FX_CARD_PAYLOAD_HEADER_BYTES {HEADER.size}u',header)
         self.assertIn(f'FX_CARD_PAYLOAD_HEADER_MAX {HEADER_MAX}u',header)
+
+    def test_boot_lifecycle(self):
+        with tempfile.TemporaryDirectory() as folder:
+            binary = Path(folder)/'lifecycle.exe'
+            subprocess.run([shutil.which('clang') or 'gcc', '-std=c11', '-Wall', '-Wextra',
+                            '-Werror', '-Wconversion', '-Wshadow', '-Iinclude',
+                            'tests/boot_lifecycle_fixture.c', '-o', str(binary)],
+                           cwd=ROOT, check=True, timeout=60)
+            subprocess.run([binary], check=True, timeout=10)
 
     def test_native_reader_and_packer(self):
         compiler = shutil.which('clang') or shutil.which('gcc')

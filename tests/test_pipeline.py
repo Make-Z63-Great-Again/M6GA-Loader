@@ -17,7 +17,8 @@ class Pipeline(unittest.TestCase):
         self.raw = Path(folder.name)/'bootstrap.bin'
         self.cfg = ROOT/'profiles/z63-c201.toml'
         self.p = dict(model='Z6III', firmware=0x20001, base=0x1000, loader=0x1010,
-                      control=0x1030, dispatch=0x1040)
+                      control=0x1030, dispatch=0x1040, loader_abi=3, payload_abi=1,
+                      boot_drives=['A', 'B'], member_sha256='00'*32)
         self.original = bytes(96)
         self.raw.write_bytes(b'test')
         self.raw.with_suffix('.json').write_bytes(api.encoded(api.manifest(self.p, b'test')))
@@ -29,6 +30,14 @@ class Pipeline(unittest.TestCase):
         self.assertEqual(api.branch(cfg['dispatch'], cfg['loader']).hex(), '4458d217')
         with self.assertRaises(ValueError):
             api.stock_body(cfg, self.original)
+
+    def test_profile_identity(self):
+        cfg = api.profile(self.cfg)
+        report = api.manifest(cfg, b'test')
+        self.assertEqual(report['target'], 'P_D78E4D')
+        self.assertEqual(report['application_sha256'], cfg['member_sha256'])
+        self.assertTrue(report['includes_crc16'])
+        self.assertEqual(report['boot_drives'], ['A', 'B'])
 
     def test_changed_profile(self):
         edited = self.raw.with_suffix('.toml')
@@ -48,6 +57,18 @@ class Pipeline(unittest.TestCase):
         self.assertEqual(body, self.body)
         self.assertEqual(body[16:20], b'test')
         self.assertEqual(api.crc_hqx(api.member(body), 0), 0)
+
+    def test_upstream_member_patch(self):
+        original = api.member(self.original)
+        def patch(data):
+            return serialize_v6(vendor='Nikon', model='Z6III', firmware=0x20001,
+                                region='nor-eg', original=original, patched=data)
+        edited = self.body + original[-2:]
+        self.assertEqual(api.replay(self.p, self.original, patch(edited)), self.body)
+        with self.assertRaises(ValueError):
+            api.replay(self.p, self.original, patch(edited[:-1] + b'X'))
+        with self.assertRaises(ValueError):
+            api.replay(self.p, bytes([1]) + self.original[1:], patch(edited))
 
     def test_wrong_target(self):
         bad = serialize_v6(vendor='Nikon', model='Z6III', firmware=0x20000,

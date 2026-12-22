@@ -13,9 +13,7 @@
 #define FX_BOOT_LOADER_FLAGS_ADDRESS (FX_BOOT_CONTROL_ADDRESS + 32u)
 #define FX_BOOT_PROGRESS_ADDRESS     (FX_BOOT_CONTROL_ADDRESS + 36u)
 #define FX_BOOT_ALIAS_SLOT_ADDRESS   (FX_BOOT_CONTROL_ADDRESS + 40u)
-/* Mount-ready latch written by the loader's system_dispatch hook when the stock
- * CardMountComplete event arrives (documented slot-0 readiness contract); read by
- * the worker's mount_state poll so it never opens before the filesystem is live. */
+/* CardMountComplete or confirmed native drive status on the worker. */
 #define FX_BOOT_MOUNT_LATCH_ADDRESS  (FX_BOOT_CONTROL_ADDRESS + 48u)
 #define FX_BOOT_OPEN_TRACE_ADDRESS   (FX_BOOT_CONTROL_ADDRESS + 60u)
 enum { FX_BOOT_MOUNT_PENDING = 0u, FX_BOOT_MOUNT_READY = 1u, FX_BOOT_MOUNT_FAILED = 2u };
@@ -32,6 +30,9 @@ enum { FX_BOOT_MOUNT_PENDING = 0u, FX_BOOT_MOUNT_READY = 1u, FX_BOOT_MOUNT_FAILE
 typedef struct {
     char drive;
     uintptr_t alias;
+#ifdef FX_Z63_ASYNC_BOOT
+    uint64_t began, last;
+#endif
 } FxCardBootDrive;
 
 static inline char fx_boot_drive_unpack(uint32_t v) {
@@ -54,7 +55,7 @@ uint32_t fx_card_boot_close(void *,int32_t);
 /* Returns nonzero iff FX_BOOT_CONTROL_ADDRESS is currently mapped to DDR
  * (safe AT probe that never traps during concurrent BBM windows). */
 int fx_card_boot_control_ready(void);
-#ifdef FX_Z63_MOUNT_ONLY
+#ifdef FX_Z63_ASYNC_BOOT
 int fx_card_boot_alias_matches(uintptr_t alias);
 #endif
 /* Select an unmapped 2 MiB-aligned alias VA window (default FX_BOOT_ALIAS_ADDRESS
@@ -65,13 +66,7 @@ uintptr_t fx_card_boot_select_alias(void);
 uintptr_t fx_card_boot_active_alias(void);
 
 /* Only borrow writable aliases for application DDR. */
-FxResult fx_card_boot_ensure_ddr(uintptr_t address,uint32_t bytes,uint32_t executable);
-/* Direct-DDR migration with initial payload write: returns FX_OK if migrated
- * and written directly, FX_BUSY if destination was already DDR-backed. */
-FxResult fx_card_boot_ensure_ddr_data(uintptr_t address,uint32_t bytes,uint32_t executable,
-                                      const void *data,uint32_t data_bytes);
-/* Copy-on-remap helper for XIP SOLID route pages (refuses MMU primitive pages). */
-FxResult fx_card_boot_ensure_ddr_copy(uintptr_t address,uint32_t bytes,uint32_t executable);
+FxResult fx_card_boot_ensure_page(uintptr_t address);
 /* Z63 C2.01 read-only code caves: use a verified writable alias to the same DDR page. */
 int fx_card_boot_code_writable(uintptr_t address,uint32_t bytes);
 FxResult fx_card_boot_code_write(uintptr_t address,const void *bytes,uint32_t len);
@@ -98,7 +93,8 @@ void fx_card_boot_sync_instructions(void);
  *   +28 : _Atomic uint32_t loader_abi   (FX_BOOT_LOADER_ABI = 3u; 0 on pre-negotiation loaders)
  *   +32 : _Atomic uint32_t loader_flags (FX_CARD_BOOT_FLAG_* capability mask)
  *   +36 : _Atomic uint32_t progress_seq (monotonically bumped on forward I/O & boot steps, SL-10)
- *   +40 : _Atomic uint64_t alias_va     (active dynamically-selected control alias VA, SL-26) */
+ *   +40 : _Atomic uint64_t alias_va     (active dynamically-selected control alias VA, SL-26)
+ *   +48 : mount latch, +52 : accepted startup event mask */
 enum {
     FX_BOOT_GATE_AFTER = 1u,
     FX_BOOT_GATE_ATTACHED = 2u,

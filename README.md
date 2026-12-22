@@ -1,6 +1,6 @@
 # M6GA-Loader
 
-使用 Z63RT 的用户请先更新卡上的 [Runtime v0.1.1](https://github.com/Make-Z63-Great-Again/z63-runtime/releases/tag/v0.1.1)。旧版 BOOT 校验特定 Loader 的摘要，无法加载新版 Loader 上的运行时。
+当前源码使用原厂 C2.01 完整 EG（包含末尾 CRC16）的 SHA-256，交接标签为 P_D78E4D。**使用 Z63RT 请先换用支持两组身份的 BOOT，再更新 Loader**。已发布的 Z63RT v0.1.1 只接受旧标签 P_236BBD。[下载双身份 BOOT](https://github.com/Make-Z63-Great-Again/z63-runtime/releases/tag/v0.1.2)。
 
 > [!important]
 > 该 Loader 有两种加载方式。
@@ -10,11 +10,12 @@
 > 本仓库直接提供第一种加载方式的 zplugin 二进制文件，对于第二种方式，本仓库只提供对于原版固件的二进制差分文件，您可以 [从差分恢复完整固件](#从差分恢复完整固件)。
 > 该 Loader 支持 CFB 卡和 SD 卡。
 
-Z63-Ultra 的卡载引导器和离线固件工具，当前支持 Nikon Z6III C2.01。Loader 嵌入 EG，收到原厂挂卡事件后异步打开卡根目录下的 `FENESTRA/BOOT.BIN`。每轮先尝试 A 槽 CFexpress，再尝试 B 槽 SD。
+Z63-Ultra 的卡载引导器和离线固件工具，当前支持 Nikon Z6III C2.01。Loader 嵌入 EG，在后台确认电源、界面和存储卡就绪后打开卡根目录下的 `FENESTRA/BOOT.BIN`。每轮先尝试 A 槽 CFexpress，再尝试 B 槽 SD。
 
 本仓库负责到 BOOT 入口交接为止。Core、Port、插件与卡上资源由运行时项目提供。所有命令只处理本地文件，不连接相机，不写机身 Flash。EG 中的卡载引导器和尼康独立的 NOR LOADER 分区是两个不同组件。
 
 - [从原版固件到 Loader、zplugin 和更新包](docs/build.md)
+- [WonderLantern 兼容性及差异](docs/upstream.md)
 - [双卡启动、控制页与 BOOT ABI](docs/card-payload.md)
 - [C2.01 地址配置](profiles/z63-c201.toml) · [参考产物及验证范围](docs/verification.md)
 
@@ -22,7 +23,7 @@ Z63-Ultra 的卡载引导器和离线固件工具，当前支持 Nikon Z6III C2.
 
 适用于 **Nikon Z6III C2.01**。只需要 Python 3.11 或更高版本的标准库，无需 RSA 密钥、LLVM 或解包工具。整个合成过程在电脑上完成。
 
-1. 在 [v0.1.1 Release](https://github.com/Make-Z63-Great-Again/M6GA-Loader/releases/tag/v0.1.1) 下载源码压缩包和 `z63-c201.z63diff`，解压源码。走差分路线只需要这两项。`.zplugin` 供 ZFlashKit 使用。
+1. 在 [v0.1.2 Release](https://github.com/Make-Z63-Great-Again/M6GA-Loader/releases/tag/v0.1.2) 下载源码压缩包和 `z63-c201.z63diff`，解压源码。走差分路线只需要这两项。`.zplugin` 供 ZFlashKit 使用。
 2. 从尼康获取原版 C2.01 更新文件 `Z6_3_0201.bin`。把它和 `z63-c201.z63diff` 放在解压后的 `loader.py` 同一目录。
 3. 在该目录打开终端，按操作系统执行下面的一条命令。默认输出到新文件 `restored/Z6_3_0201.bin`，保留原版文件。若输出文件已存在，请更换输出路径。
 
@@ -42,11 +43,11 @@ py -3 loader.py apply --profile profiles/z63-c201.toml --original Z6_3_0201.bin 
 
 工具会核对原版文件、差分校验和、记录边界及合成结果。成功后，请将终端输出的 `modified_sha256` 与下表最后一行对照。任一校验失败或摘要不同，请停止使用该文件。
 
-| v0.1.1 文件 | SHA-256 |
+| v0.1.2 文件 | SHA-256 |
 |---|---|
 | 原厂 C2.01 更新包 | `2369c01dcc194c1b9517e91ad2ee8bab8ff03cf52635473404ce8553b59ce131` |
-| z63-c201.z63diff | `d841b148a3993e3412fc0dc4ed86e133f3e7e427bd63e068f21360e02aafe7db` |
-| restored/Z6_3_0201.bin | `0ec9a34a0ea6609321d486399349ea158af4724f37827a3cc57fa3a60f110420` |
+| z63-c201.z63diff | `22a30f06b3eb5853b01af5eff571ff366fb080bffac0d073f7a7f8882e626916` |
+| restored/Z6_3_0201.bin | `4e801811e901ddc193855bd223a557a18a445a508d54145ea5acc81d867958c5` |
 
 > [!WARNING]
 > 合成的文件是修改版固件，版本号仍为 C2.01。校验通过仅证明文件与本次发布的目标一致。机身可能拒绝同版本升级。请勿将差分文件直接交给机身升级程序。运行时和插件需另外准备，部分 Port 组合曾出现关机后无法再次开机，详见[验证边界](docs/verification.md#真机验证边界)。

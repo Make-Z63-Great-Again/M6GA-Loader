@@ -14,10 +14,16 @@ def encoded(obj):
     return (json.dumps(obj, sort_keys=True, indent=2) + '\n').encode()
 
 
+# New profiles must also pass the layout and ABI checks below.
+REVIEWED_PROFILES = {
+    ('Z6III', 0x20001): 'b685ccde4605cc5255ab824a52600477e523cd5c983601fc80b4b16c7cfd4ab7',
+}
+
+
 def profile(path):
     p = tomllib.loads(read_bounded(path, 65536).decode())
-    # The ABI and native code are currently audited for this layout only.
-    if (p['model'], p['firmware']) != ('Z6III', 0x20001):
+    pin = REVIEWED_PROFILES.get((p['model'], p['firmware']))
+    if not pin:
         raise ValueError('unsupported target')
     if (p['arena'], p['loader'] - p['arena'], p['control']) != (0x401a0000, 0x5d000, 0x401ff000):
         raise ValueError('profile disagrees with the C loader ABI')
@@ -27,13 +33,17 @@ def profile(path):
         raise ValueError('invalid dispatch or EG layout')
     if any(Path(p[k]).name != p[k] or not p[k] for k in ('member', 'package')):
         raise ValueError('expected simple firmware filenames')
-    if sha(encoded(p)) != 'f36870c7054325706e5cd359a6cb405edfb1ea9536621b016b6d5824ee8dfb3c':
-        raise ValueError('unreviewed profile changes, check the C2.01 reference')
+    if (p.get('loader_abi'), p.get('payload_abi'), p.get('boot_drives')) != (3, 1, ['A', 'B']):
+        raise ValueError('unsupported ABI or drive order')
+    if sha(encoded(p)) != pin:
+        raise ValueError('unreviewed profile changes, check the audited profile')
     return p
 
 
 def build(p, out, eg):
-    digest = sha(stock_body(p, read_bounded(eg, p['body_bytes']+2)))
+    original = read_bounded(eg, p['body_bytes']+2)
+    stock_body(p, original)  # Validate CRC16, pinned digest, layout and dispatch.
+    digest = sha(original)
     identity = ','.join(str(b) for b in bytes.fromhex(digest))
     tag = digest[:6].upper()
     out.mkdir(parents=True, exist_ok=False)
@@ -41,13 +51,15 @@ def build(p, out, eg):
     fields = ''.join(f'#define FX_BOOT_{k} {v:#x}\n' for k, v in p['native'].items())
     (out/'card_boot_profile.h').write_text(
         '#include <stdint.h>\n' + fields +
+        f'#define FX_BOOT_DDR_MIN UINT64_C({p["ddr_min"]:#x})\n'
+        f'#define FX_BOOT_DDR_MAX UINT64_C({p["ddr_max"]:#x})\n'
         f'#define FX_BOOT_TARGET "P_{tag}"\n'
         f'static const uint8_t fx_boot_application_sha[32] = {{{identity}}};\n' + r"""
 #define FX_BOOT_Z63 1
 #define FX_BOOT_NON_BLOCKING_BOOT 1
 #define FX_BOOT_DRIVE 'A'
 #define FX_BOOT_PAYLOAD_PATH "A:\\FENESTRA\\BOOT.BIN"
-#define FX_Z63_MOUNT_ONLY 1
+#define FX_Z63_ASYNC_BOOT 1
 """, encoding='ascii')
     asm = out/'boot_trampoline.S'
     asm.write_text(f""".section .text.card_boot_entry,"ax",%progbits
@@ -70,7 +82,10 @@ def manifest(p, raw):
     return dict(profile_sha256=sha(encoded(p)), loader_sha256=sha(raw), loader_bytes=len(raw),
                 loader_va=hex(p['loader']), hook_va=hex(p['dispatch']),
                 branch_le=branch(p['dispatch'], p['loader']).hex(),
-                capacity=p['control']-p['loader'], loader_abi=3, boot_drives=['A', 'B'])
+                capacity=p['control']-p['loader'], loader_abi=p['loader_abi'],
+                payload_abi=p['payload_abi'], boot_drives=p['boot_drives'],
+                target='P_'+p['member_sha256'][:6].upper(),
+                application_sha256=p['member_sha256'], includes_crc16=True)
 
 
 def stock_body(p, data):
@@ -115,7 +130,14 @@ def insert(p, original, path):
 
 
 def replay(p, original, patch):
-    info = inspect_zplugin(patch, original=original)
+    # Upstream v6 covers the full stock EG, including its original CRC16.
+    # Validate against the declared input before deriving the new EG trailer.
+    header = inspect_zplugin(patch)
+    if header['version'] != 6:
+        raise ValueError('expected a single SAPLUGIN v6 patch')
+    full = header['region_bytes'] == len(original) + 2
+    source = member(original) if full else original
+    info = inspect_zplugin(patch, original=source)
     if (info['version'] != 6 or info['vendor'] != 'Nikon' or info['model'] != p['model'] or
             int(info['firmware_u32'], 16) != p['firmware'] or info['region'] != 'nor-eg' or
             not info['replayed']):
@@ -128,7 +150,7 @@ def replay(p, original, patch):
             raise ValueError('record outside loader or dispatch')
         body[pos:pos+size] = patch[data:data+size]
     validate_changes(p, original, body)
-    if sha(body) != info['result_sha256']:
+    if sha(body + source[-2:] if full else body) != info['result_sha256']:
         raise ValueError('replay digest mismatch')
     return bytes(body)
 

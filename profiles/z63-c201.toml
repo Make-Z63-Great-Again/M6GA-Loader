@@ -14,7 +14,17 @@ dispatch = 0x40d66ef0
 original_word = 0xa9bc67fe
 dispatch_sha256 = "305e1a78a035b8a30156b6c821947e2f9f11b2b92e205cce9dbe6f7998840714"
 
+loader_abi = 3
+payload_abi = 1
+boot_drives = ["A", "B"]
+ddr_min = 0xa00000000
+ddr_max = 0xa40000000
+
 [native]
+CTX_MAP = 0x40174ccc
+CTX_UNMAP = 0x401744c0
+CTX_PROTECT = 0x401752f4
+CTX_ATTRIBUTES = 0x40175248
 DELAY = 0x4018ddc8
 TASK_CREATE = 0x4018afb8
 TASK_RESUME = 0x4018b53c
