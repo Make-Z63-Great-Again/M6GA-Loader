@@ -17,6 +17,7 @@ Z63-Ultra 的卡载引导器和离线固件工具，当前支持 Nikon Z6III C2.
 - [从原版固件到 Loader、zplugin 和更新包](docs/build.md)
 - [WonderLantern 兼容性及差异](docs/upstream.md)
 - [双卡启动、控制页与 BOOT ABI](docs/card-payload.md)
+- [v0.1.3 改动、兼容性与结论](docs/v0.1.3-notes.md)
 - [C2.01 地址配置](profiles/z63-c201.toml) · [参考产物及验证范围](docs/verification.md)
 
 ## 从差分恢复完整固件
