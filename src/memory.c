@@ -10,6 +10,9 @@ typedef uint32_t FxRamWord32 __attribute__((__may_alias__));
 #define FX_RAM_WORDS 1
 #endif
 
+#if defined(FX_RAM_TINY) && defined(__clang__)
+__attribute__((noinline)) /* Share the byte loop with compiler-emitted memset. */
+#endif
 void *fx_memset(void *destination, int value, size_t bytes) {
     uint8_t *p = destination;
     uint8_t byte = (uint8_t)value;

@@ -64,7 +64,9 @@ uint64_t fx_card_boot_clock_ms(void *unused) {
     (void)unused;
     uint64_t ticks,frequency;
     __asm__ volatile("isb; mrs %0,cntpct_el0; mrs %1,cntfrq_el0":"=&r"(ticks),"=r"(frequency));
-    if(!frequency || frequency>UINT64_MAX/1000u)return 0u;
+    /* CNTFRQ_EL0 is a 32-bit frequency. The scaled remainder fits u64. */
+    frequency=(uint32_t)frequency;
+    if(!frequency)return 0u;
     return (ticks/frequency)*1000u+((ticks%frequency)*1000u)/frequency;
 }
 
@@ -293,7 +295,7 @@ int fx_card_boot_code_writable(uintptr_t address,uint32_t bytes) {
 }
 
 uint64_t fx_card_boot_translation(uintptr_t address,uint32_t write) {
-    return fx_translation_probe(address,write?FX_TRANSLATE_EL1_WRITE:FX_TRANSLATE_EL1_READ);
+    return boot_probe(address,write?FX_TRANSLATE_EL1_WRITE:FX_TRANSLATE_EL1_READ);
 }
 
 FxResult fx_card_boot_code_write(uintptr_t address,const void *bytes,uint32_t len) {

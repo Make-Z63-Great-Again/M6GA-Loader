@@ -28,7 +28,7 @@ def link_loader(out, trampoline, continuation, *, loader, control, timeout=120):
     objects = []
     for source in (*sources,trampoline):
         obj = out/(source.stem+'.o')
-        flags = ['-std=c11','-Oz','-flto','-moutline','-Wall','-Wextra','-Werror','-Wconversion','-Wshadow',
+        flags = ['-std=c11','-Oz','-flto','-fomit-frame-pointer','-moutline','-Wall','-Wextra','-Werror','-Wconversion','-Wshadow',
                  '-DFX_FREESTANDING=1','-DFX_RAM_TINY=1','-ffreestanding','-fno-builtin','-mgeneral-regs-only',
                  '-mstrict-align','-fno-stack-protector','-fno-asynchronous-unwind-tables',
                  '-ffunction-sections','-fdata-sections',

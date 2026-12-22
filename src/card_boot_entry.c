@@ -274,6 +274,14 @@ static int drive_ready(char letter) {
     return index<=7u && !NATIVE(FX_BOOT_DRIVE_STATUS,uint32_t (*)(uint32_t))(index);
 }
 
+/* EXS indices 17 (CFB, active high) and 3 (SD, active low) share
+ * one page. Treat unavailable detection as unknown, never as absent. */
+static int slot_absent(char drive) {
+    const volatile uint32_t *exs=(const volatile uint32_t *)0x17a00000u;
+    if (fx_card_boot_translation((uintptr_t)exs,0u)&1u) return 0;
+    return drive=='A' ? !(exs[17]&2u) : (int)(exs[3]&1u);
+}
+
 /* Recheck Setup and the stock font roots on the worker before file I/O. */
 static int stock_ui_present(void) {
     const uintptr_t page=UINT64_C(0xa02912e10), roots=UINT64_C(0xa0305f980);
@@ -369,6 +377,7 @@ static int32_t open_payload(void *context,const char *path,uint32_t mode) {
 }
 #else
 #ifdef FX_BOOT_Z63
+#ifndef FX_Z63_ASYNC_BOOT
 /* Called only for the initial BOOT.BIN, after the stock mount latch and
  * confirmation. Six A/B passes keep the last try 1.1 s after the mount, as before
  * the shorter settle time, for a BOOT.BIN on a slower second card.
@@ -387,6 +396,7 @@ static int32_t open_payload(void *context, const char *path, uint32_t mode) {
     return -1;
 }
 #endif
+#endif
 
 #endif
 
@@ -403,8 +413,13 @@ static FxResult read_boot(BootDiag *d, StageContext *ctx) {
         if (state!=FX_CARD_MOUNT_PENDING || fx_card_boot_wait_ms(0,10u)) return FX_IO;
     }
 #endif
+#ifdef FX_Z63_ASYNC_BOOT
+    int32_t fd=open_boot(&d->card);
+    if (fd<0) return FX_EMPTY;
+#else
     int32_t fd=open_payload(d,FX_BOOT_PAYLOAD_PATH,FX_TEXT_READ);
     if (fd<0) return FX_IO;
+#endif
     uint32_t pos=UINT32_MAX;
     typedef int32_t (*Seek)(int32_t,int32_t,uint32_t,uint32_t *);
     Seek seek=NATIVE(FX_BOOT_SEEK,Seek);
@@ -468,9 +483,10 @@ static void worker(void *unused) {
     };
 #ifdef FX_BOOT_Z63
 #ifdef FX_Z63_ASYNC_BOOT
-retry_mount:
-#endif
+retry_mount: ;
+#else
     io.files.open = open_payload;
+#endif
 #endif
     StageContext staged;
     memset(&staged, 0, sizeof(staged));
@@ -498,11 +514,13 @@ retry_mount:
     uint32_t open_gate=FX_BOOT_GATE_START_OPEN;
     if (result==FX_EMPTY && atomic_compare_exchange_strong(CTRL_W(alias,4u),&open_gate,0u)) {
         /* Leave the gate clear so that any later boot event can start again. */
+        atomic_store(CTRL_W(alias,48u),0u);
         atomic_store(CTRL_W(alias,0u),0u);
-        if (!atomic_load(CTRL_W(alias,48u))) return;
+        if (!atomic_load(CTRL_W(alias,56u))) return;
         uint32_t idle=0;
         if (!atomic_compare_exchange_strong(CTRL_W(alias,0u),&idle,STARTED)) return;
         atomic_fetch_or(CTRL_W(alias,4u),FX_BOOT_GATE_START_OPEN);
+        atomic_store(CTRL_W(alias,48u),FX_BOOT_MOUNT_READY);
         goto retry_mount;
     }
     uint32_t gate=atomic_load(GATE_R);
@@ -746,6 +764,7 @@ uint64_t fx_card_boot_dispatch(void *message, uint32_t synchronous) {
             atomic_fetch_or(CTRL_W(a,52u),1u<<event);
             if (event!=FX_BOOT_CARD_MOUNT) return result;
             atomic_store(CTRL_W(a,48u),FX_BOOT_MOUNT_READY);
+            atomic_store(CTRL_W(a,56u),1u);
             phase=atomic_load(PHASE_R);
         }
         if (phase || (event!=FX_BOOT_CARD_MOUNT && atomic_load(GATE_R))) return result;

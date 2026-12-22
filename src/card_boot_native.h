@@ -94,7 +94,8 @@ void fx_card_boot_sync_instructions(void);
  *   +32 : _Atomic uint32_t loader_flags (FX_CARD_BOOT_FLAG_* capability mask)
  *   +36 : _Atomic uint32_t progress_seq (monotonically bumped on forward I/O & boot steps, SL-10)
  *   +40 : _Atomic uint64_t alias_va     (active dynamically-selected control alias VA, SL-26)
- *   +48 : mount latch, +52 : accepted startup event mask */
+ *   +48 : mount latch, +52 : accepted startup event mask
+ *   +56 : new mount during BOOT open attempts (Loader private) */
 enum {
     FX_BOOT_GATE_AFTER = 1u,
     FX_BOOT_GATE_ATTACHED = 2u,
