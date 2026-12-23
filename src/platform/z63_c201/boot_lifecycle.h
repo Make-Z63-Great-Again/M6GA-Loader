@@ -3,6 +3,13 @@
 
 /* Internal to card_boot_entry.c. Host tests supply the same control-page
  * interface and simulate monotonic time, card events and power changes. */
+/* Publish only observed APP_READY events. Wait until handoff to keep the
+ * empty-card gate restartable. The dispatch path covers late events. */
+static void publish_app_ready(uintptr_t alias) {
+    if (atomic_load(CTRL_W(alias,52u)) & (1u<<FX_BOOT_APP_READY))
+        atomic_fetch_or(CTRL_W(alias,4u),FX_BOOT_GATE_APP_READY);
+}
+
 /* Deadlines are cooperative: never free or unmap an executing payload. */
 static FxCardMountState worker_mount_state(void *context) {
     FxCardBootDrive *d=context;
@@ -22,66 +29,66 @@ static FxCardMountState worker_mount_state(void *context) {
 }
 
 /* Wait for power, the stock UI and a mounted card, timed by the system counter
- * because the delay service counts timer interrupts. Event 25 allows fast start
- * with A ready, or B ready and the CFB detect bit clear. Keep the full
- * fallback window for a detected CFB that has not yet mounted. */
+ * because the delay service counts timer interrupts. Always wait the full
+ * 500 ms stability window after power and stock UI are present, without
+ * reading slot-detect hardware registers. */
 static FxResult await_card(FxCardBootDrive *card) {
     uintptr_t a=card->alias;
-    uint64_t since=card->began, fast_since=UINT64_MAX;
+    uint64_t slow_deadline=UINT64_MAX;
+    /* A mount observed during this wait is already handled by this worker.
+     * Preserve a later notification across the open/idle transition. */
     for (;;) {
+        atomic_store(CTRL_W(a,56u),0u);
         FxCardMountState state=worker_mount_state(card);
         if (state==FX_CARD_MOUNT_FAILED) return FX_INTERRUPTED;
         uint64_t now=fx_card_boot_clock_ms(0);
         uint32_t events=atomic_load(CTRL_W(a,52u));
-        int usable=powered() && stock_ui_present(), fast=0;
-        /* APP_READY alone needs a single positive mount check. Event 25
-         * still needs continuous evidence throughout the short settle. */
-        int mounted=(events & (1u<<FX_BOOT_CARD_MOUNT))!=0;
-        if (usable && (mounted || (state!=FX_CARD_MOUNT_READY && (events & (1u<<FX_BOOT_APP_READY))))) {
-            int a_ready=drive_ready('A');
-            int ready=a_ready || drive_ready('B');
-            fast=mounted && ready && (a_ready || slot_absent('A'));
-            if (state!=FX_CARD_MOUNT_READY && ready) {
+        if (powered() && stock_ui_present()) {
+            if (state!=FX_CARD_MOUNT_READY && (events & (1u<<FX_BOOT_APP_READY)) &&
+                (drive_ready('A') || drive_ready('B'))) {
                 atomic_store(CTRL_W(a,48u),FX_BOOT_MOUNT_READY);
                 state=FX_CARD_MOUNT_READY;
-                since=now;
             }
+            if (state==FX_CARD_MOUNT_READY) {
+                if (slow_deadline==UINT64_MAX) slow_deadline=now+MOUNT_CONFIRM_MS;
+                if (now>=slow_deadline) break;
+            } else {
+                slow_deadline=UINT64_MAX;
+            }
+        } else {
+            slow_deadline=UINT64_MAX;
         }
-        if (state!=FX_CARD_MOUNT_READY) since=now;
-        if (!fast) fast_since=UINT64_MAX;
-        else if (fast_since==UINT64_MAX) fast_since=now;
-        if (usable && state==FX_CARD_MOUNT_READY &&
-            (now-since>=MOUNT_CONFIRM_MS || (fast_since!=UINT64_MAX && now-fast_since>=MOUNT_SETTLE_MS))) break;
-        if (now-card->began>=MOUNT_MS)
-            return state==FX_CARD_MOUNT_READY ? FX_TIMEOUT : FX_EMPTY;
+        /* No payload has been touched. A subsequent mount can start afresh. */
+        if (now-card->began>=MOUNT_MS) return FX_EMPTY;
         if (fx_card_boot_wait_ms(0,MOUNT_POLL_MS)) return FX_IO;
     }
-    if (worker_mount_state(card)!=FX_CARD_MOUNT_READY) return FX_INTERRUPTED;
-    return FX_OK;
+    return FX_OK; /* open_boot rechecks cancellation and mount before each open. */
 }
 
-/* Only a missing file on a ready drive is definitive. An unknown or
- * detected slot may still mount. Recheck both drives on every pass. */
-static int32_t open_boot(FxCardBootDrive *card) {
+/* Poll A then B every 250 ms until MOUNT_MS elapses from worker start.
+ * A real mount authorizes A/B filesystem probes even if drive status lags;
+ * APP_READY alone still requires a ready volume. */
+static int32_t open_boot(FxCardBootDrive *card, int32_t open_rc[2], uint32_t *rounds_out) {
     char path[]=FX_BOOT_PAYLOAD_PATH;
-    atomic_store(CTRL_W(card->alias,56u),0u);
-    for (unsigned pass=6;pass;--pass) {
-        int retry=0;
-        for (char drive='A';drive<='B';drive++) {
-            if (worker_mount_state(card)!=FX_CARD_MOUNT_READY) return -1;
-            if (!drive_ready(drive)) {
-                if (!slot_absent(drive)) retry=1;
-                continue;
-            }
+    uint32_t round=0u;
+    for (;;) {
+        atomic_store(CTRL_W(card->alias,56u),0u);
+        ++round;
+        if (rounds_out) *rounds_out=round;
+        int mounted=(atomic_load(CTRL_W(card->alias,52u)) & (1u<<FX_BOOT_CARD_MOUNT))!=0;
+        for (char drive='A';drive<='B';++drive) {
+            if (worker_mount_state(card)!=FX_CARD_MOUNT_READY || !powered()) return -1;
+            if (!mounted && !drive_ready(drive)) continue;
             path[0]=card->drive=drive;
             int32_t fd=fx_card_boot_open(card,path,FX_TEXT_READ);
+            if (open_rc) open_rc[drive-'A']=fd;
             if (fd>=0) {
                 atomic_store(CTRL_W(card->alias,20u),FX_BOOT_STAGE_LOADER_READ);
                 return fd;
             }
-            if ((uint32_t)fd!=FX_BOOT_MISSING_ERROR) retry=1;
         }
-        if (!retry || pass==1 || fx_card_boot_wait_ms(card,200u)!=FX_OK) break;
+        if (fx_card_boot_clock_ms(0)-card->began>=MOUNT_MS) break;
+        if (fx_card_boot_wait_ms(card,250u)!=FX_OK) break;
     }
     return -1;
 }
@@ -91,12 +98,13 @@ static int32_t open_boot(FxCardBootDrive *card) {
 static void cancel_pending_load(void) {
     if (!fx_card_boot_control_ready()) return;
     uint32_t phase=atomic_load_explicit(PHASE_R,memory_order_acquire);
-    /* An idle Loader has nothing to cancel. A leftover ABORT would block the next start. */
-    if (!phase || phase==READY || phase==SKIPPED) return;
+    if (!phase) return;
     uintptr_t alias=fx_card_boot_active_alias();
+    if (!fx_card_boot_alias_matches(alias)) return;
+    atomic_store_explicit(CTRL_W(alias,64u),1u,memory_order_release);
+    if (phase==READY || phase==SKIPPED) return;
     /* Preserve COMMITTING/COMMITTED. Port owns rollback and observes ABORT
      * before and after unmap. Closing the worker window prevents new claims. */
-    if (fx_card_boot_alias_matches(alias))
-        atomic_fetch_or_explicit(CTRL_W(alias,4u),FX_BOOT_GATE_ABORT|FX_BOOT_GATE_START_CLOSED,memory_order_release);
+    atomic_fetch_or_explicit(CTRL_W(alias,4u),FX_BOOT_GATE_ABORT|FX_BOOT_GATE_START_CLOSED,memory_order_release);
 }
 #endif

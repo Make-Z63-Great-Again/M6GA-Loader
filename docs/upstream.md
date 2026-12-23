@@ -1,6 +1,6 @@
 # Z6III C2.01 与 WonderLantern 的兼容性
 
-参照 [Fenestra release/v1.0 的 00c83d8](https://github.com/WonderLantern/Fenestra/tree/00c83d8ad6c945468fa0c7f3d3d7bc4a3ea5d747)。下表描述 v0.1.3。v0.1.2 起交接完整身份，v0.1.1 只交接旧身份。
+参照 [Fenestra release/v1.0 的 00c83d8](https://github.com/WonderLantern/Fenestra/tree/00c83d8ad6c945468fa0c7f3d3d7bc4a3ea5d747)。v0.1.4 恢复 P_236BBD，不直接兼容仅支持完整组件身份的上游 Port。以下表格及测试描述 v0.1.3。v0.1.2 起交接完整身份，v0.1.1 只交接旧身份。
 
 | 项目 | WonderLantern | M6GA |
 |---|---|---|

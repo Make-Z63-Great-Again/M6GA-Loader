@@ -3,6 +3,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT/'host'))
@@ -21,7 +22,7 @@ class Pipeline(unittest.TestCase):
                       boot_drives=['A', 'B'], member_sha256='00'*32)
         self.original = bytes(96)
         self.raw.write_bytes(b'test')
-        self.raw.with_suffix('.json').write_bytes(api.encoded(api.manifest(self.p, b'test')))
+        self.raw.with_suffix('.json').write_bytes(api.encoded(api.manifest(self.p, b'test', api.sha(self.original))))
         self.body = api.insert(self.p, self.original, self.raw)
 
     def test_profile(self):
@@ -33,11 +34,31 @@ class Pipeline(unittest.TestCase):
 
     def test_profile_identity(self):
         cfg = api.profile(self.cfg)
-        report = api.manifest(cfg, b'test')
-        self.assertEqual(report['target'], 'P_D78E4D')
-        self.assertEqual(report['application_sha256'], cfg['member_sha256'])
-        self.assertTrue(report['includes_crc16'])
+        body = self.original
+        member = api.member(body)
+        cfg.update(member_sha256=api.sha(member), body_bytes=len(body))
+        eg = self.raw.with_suffix('.bi')
+        eg.write_bytes(member)
+        out = eg.parent/'build'
+        with patch.object(api, 'stock_body', return_value=body) as verify, \
+             patch.object(api, 'link_loader', return_value=b'test'):
+            report = api.build(cfg, out, eg)
+        verify.assert_called_once_with(cfg, member)
+        digest = api.sha(body)
+        self.assertNotEqual(digest, cfg['member_sha256'])
+        self.assertEqual(report['target'], 'P_'+digest[:6].upper())
+        self.assertEqual(report['application_sha256'], digest)
+        header = (out/'card_boot_profile.h').read_text()
+        self.assertIn('"' + report['target'] + '"', header)
+        self.assertIn(','.join(map(str, bytes.fromhex(digest))), header)
+        self.assertFalse(report['includes_crc16'])
         self.assertEqual(report['boot_drives'], ['A', 'B'])
+
+    def test_reject_full_member_manifest(self):
+        full = api.sha(api.member(self.original))
+        self.raw.with_suffix('.json').write_bytes(api.encoded(api.manifest(self.p, b'test', full)))
+        with self.assertRaisesRegex(ValueError, 'manifest'):
+            api.insert(self.p, self.original, self.raw)
 
     def test_changed_profile(self):
         edited = self.raw.with_suffix('.toml')

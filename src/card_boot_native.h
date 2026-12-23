@@ -109,7 +109,8 @@ enum {
     FX_BOOT_GATE_START_OPEN = 512u,
     FX_BOOT_GATE_START_CLOSED = 1024u,
     FX_BOOT_GATE_WORKERS_CLAIMED = 2048u,
-    FX_BOOT_GATE_WORKERS_CONFIRMED = 4096u
+    FX_BOOT_GATE_WORKERS_CONFIRMED = 4096u,
+    FX_BOOT_GATE_APP_READY = 8192u
 };
 
 static inline int fx_boot_start_window_open(uint32_t gate) {

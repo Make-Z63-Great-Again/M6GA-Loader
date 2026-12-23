@@ -42,8 +42,8 @@ def profile(path):
 
 def build(p, out, eg):
     original = read_bounded(eg, p['body_bytes']+2)
-    stock_body(p, original)  # Validate CRC16, pinned digest, layout and dispatch.
-    digest = sha(original)
+    # Authenticate the whole stock member, hand off only its original body identity.
+    digest = sha(stock_body(p, original))
     identity = ','.join(str(b) for b in bytes.fromhex(digest))
     tag = digest[:6].upper()
     out.mkdir(parents=True, exist_ok=False)
@@ -73,19 +73,19 @@ fx_card_boot_original:
 b fx_card_boot_continue
 """, encoding='ascii')
     raw = link_loader(out, asm, p['dispatch']+4, loader=p['loader'], control=p['control'])
-    result = manifest(p, raw)
+    result = manifest(p, raw, digest)
     atomic_new(out/'bootstrap.json', encoded(result))
     return result
 
 
-def manifest(p, raw):
+def manifest(p, raw, digest):
     return dict(profile_sha256=sha(encoded(p)), loader_sha256=sha(raw), loader_bytes=len(raw),
                 loader_va=hex(p['loader']), hook_va=hex(p['dispatch']),
                 branch_le=branch(p['dispatch'], p['loader']).hex(),
                 capacity=p['control']-p['loader'], loader_abi=p['loader_abi'],
                 payload_abi=p['payload_abi'], boot_drives=p['boot_drives'],
-                target='P_'+p['member_sha256'][:6].upper(),
-                application_sha256=p['member_sha256'], includes_crc16=True)
+                target='P_'+digest[:6].upper(),
+                application_sha256=digest, includes_crc16=False)
 
 
 def stock_body(p, data):
@@ -120,7 +120,7 @@ def validate_changes(p, original, edited):
 def insert(p, original, path):
     start, end, hook = windows(p)
     raw = read_bounded(path, end-start)
-    if not raw or json.loads(read_bounded(path.with_suffix('.json'), 4096)) != manifest(p, raw):
+    if not raw or json.loads(read_bounded(path.with_suffix('.json'), 4096)) != manifest(p, raw, sha(original)):
         raise ValueError('binary and build manifest disagree')
     body = bytearray(original)
     body[start:start+len(raw)] = raw

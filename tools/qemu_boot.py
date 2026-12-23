@@ -85,6 +85,23 @@ def run(args, kind, source, tmp):
                         return reply['return']
 
             query('qmp_capabilities')
+            def ui_sample(cpu):
+                # Read guest virtual addresses through each CPU's translation.
+                def read(addr, fmt):
+                    line = query('human-monitor-command', **{
+                        'cpu-index': cpu, 'command-line': f'x /1{fmt}x {addr:#x}'})
+                    return int(line.split(':')[-1].strip(), 16)
+                if kind == 'wl':
+                    desc = read(0xa02912e60, 'g')  # Setup + 0x50
+                    rows = read(desc + 0x10, 'g')
+                    events = read(desc + 0x18, 'g')
+                    return (desc, read(desc + 0x20, 'h'), read(rows, 'w'),
+                            read(rows + 0x18, 'w'), read(events, 'g'))
+                desc = read(0xa0291a840, 'g')
+                rows = read(desc + 0x20, 'h')
+                grid = read(0x405452e8, 'w')
+                return desc, rows, grid
+
             state = None
             for tick in range(max(24, args.dwell + 1)):
                 time.sleep(1)
@@ -97,6 +114,25 @@ def run(args, kind, source, tmp):
                         if state["phase"] == 4 and tick + 1 >= args.dwell:
                             break
             print(kind, json.dumps(state), flush=True)
+            if (kind == 'rt' and args.check_rt_ui) or (kind == 'wl' and args.check_setup_ui):
+                # C2.01 Z63RT v0.1.4 with grid_unlock enabled. The original
+                # BL at the d17 call site branches to 0x40545300.
+                # CPUs 0..2 run EG. CPU3 belongs to LI (Linux).
+                for delay in (0, 5):
+                    time.sleep(delay)
+                    views = [ui_sample(i) for i in range(3)]
+                    print('UI', delay, [tuple(map(hex, v)) for v in views], flush=True)
+                    if kind == 'wl':
+                        # M6GA C2.01 adds its entry before all 50 stock rows.
+                        desc, count, text, widget, event = views[0]
+                        if (len(set(views)) != 1 or desc == 0xa028d5590 or count < 51 or
+                                text != 3285 or widget != 0x7ff0 or not event):
+                            raise RuntimeError('Fenestra Setup entry missing or inconsistent across cores')
+                        continue
+                    desc, rows, grid = views[0]
+                    if (len(set(views)) != 1 or desc == 0xa028cd750 or rows != 25 or
+                            grid == 0x94000006 or (grid & 0xfc000000) != 0x94000000):
+                        raise RuntimeError('My Menu or d17 patch missing or inconsistent across cores')
             query('qom-set', path='/machine', property='mcu-keys', value='mode=M:power=off')
             for _ in range(180):
                 time.sleep(.5)
@@ -127,11 +163,19 @@ def run(args, kind, source, tmp):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--check-setup-ui', action='store_true',
+                        help='verify the M6GA C2.01 first Setup row on all three EG CPUs twice')
+    parser.add_argument('--check-rt-ui', action='store_true',
+                        help='check Z63RT v0.1.4 My Menu and d17 on all three EG CPUs twice')
     parser.add_argument('--dwell', type=int, default=12, help='minimum seconds before OFF')
     parser.add_argument('--control', type=Path, help='decode a 56-byte control page prefix offline')
     for name in ('qemu', 'eg', 'wl', 'rt'):
         parser.add_argument('--'+name, type=Path)
     opts = parser.parse_args()
+    if opts.check_setup_ui and not opts.wl:
+        parser.error('--check-setup-ui requires --wl')
+    if opts.check_rt_ui and not opts.rt:
+        parser.error('--check-rt-ui requires --rt')
     if opts.control:
         with opts.control.open('rb') as stream:
             print(json.dumps(decode(stream.read(56))))
