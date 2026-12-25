@@ -20,7 +20,7 @@ Z63-Ultra 的卡载引导器和离线固件工具，当前支持 Nikon Z6III C2.
 - [从原版固件到 Loader、zplugin 和更新包](docs/build.md)
 - [WonderLantern 兼容性及差异](docs/upstream.md)
 - [双卡启动、控制页与 BOOT ABI](docs/card-payload.md)
-- [v0.1.3 改动、兼容性与结论](docs/v0.1.3-notes.md)
+- [v0.1.3 历史改动与结论](docs/v0.1.3-notes.md)
 - [C2.01 地址配置](profiles/z63-c201.toml) · [参考产物及验证范围](docs/verification.md)
 
 ## v0.1.4 改动
@@ -29,9 +29,18 @@ Z63-Ultra 的卡载引导器和离线固件工具，当前支持 Nikon Z6III C2.
 - **稳定时序**：移除 `0x17a00000` EXS 槽位检测和 `100 ms` 激进快路径；收紧事件分发仅处理挂载完成（25）、应用就绪（20）、关机（8）与热恢复（16），避免早期 `CREATE_2ND`/`INIT_2ND` 引发的时序回退（见 [Issue #2](https://github.com/Make-Z63-Great-Again/M6GA-Loader/issues/2)）。
 - **挂载轮询**：读卡前检查电源及原厂「设定菜单」/字体根（不要求「我的菜单」已初始化），稳定等待完整 `500 ms` 后，在 `10 s`（`MOUNT_MS = 10000u`）内按 `250 ms` 轮询 A/B 槽。仅收到挂卡事件 25 时，即使盘状态滞后也尝试打开 A/B；仅 `APP_READY` 时仍只访问已就绪盘。
 - **未断电热恢复**：通过控制页 `+64`（`seen_shutdown`）在收到关机事件（8）时记录关机标志；若仍处于 `READY`/`SKIPPED` 且未断电，收到 `16`/`20`/`25` 且电源恢复时重置控制页并重新启动。
-- **上游同步与测试**：保留 ABI 3、A 优先 B 回退与 `FX_BOOT_GATE_APP_READY` 同步；`tools/qemu_boot.py` 支持分别验证 M6GA-Fenestra 与 Z63RT。详见[验证记录](docs/verification.md#issue-2)。
+- **上游同步与测试**：保留 ABI 3、A 优先 B 回退与 `FX_BOOT_GATE_APP_READY` 同步；`tools/qemu_boot.py` 支持分别验证 M6GA-Fenestra 与 Z63RT。详见[验证记录](docs/verification.md)。
 
-## v0.1.3 说明
+### 兼容性与验证
+
+- 推荐搭配 [Z63RT v0.1.5](https://github.com/Make-Z63-Great-Again/z63-runtime/releases/tag/v0.1.5)。其双身份 BOOT 识别 `P_236BBD`，并支持冷启动加速与未断电热恢复。
+- v0.1.4 与 Z63RT v0.1.5 的联合 QEMU 回归通过：`phase=4`、`result=0`、`loaded=5`、`failed=0`，三颗 EG 核的「我的菜单」均为 25 行并正常关机。
+- 真机验证范围是 Z6III C2.01、拔掉 Type-C、单 SD B 槽：冷启动和关机后立刻开机的热恢复通过。其他双卡组合仍在持续观察。
+- 仅接受 `P_D78E4D` 的 Port 需要按 `P_236BBD` 重新构建；修改 Port 文件名不能改变其内部身份。
+
+## v0.1.3 历史记录
+
+以下内容仅说明 v0.1.3 分支及其测试，不代表 v0.1.4 的当前行为。v0.1.4 已恢复 `P_236BBD`、移除 `100 ms` 快速路径并统一使用完整 `500 ms` 稳定期。
 
 以 v0.1.2 为基础，保留或补回 v0.1.1 的优点。交接身份与 v0.1.2 相同。
 
@@ -68,7 +77,7 @@ v0.1.2 另外监听五个更早的应用阶段事件。模拟器冷启动记录�
 
 ### 模拟器测试
 
-下表为 SD 提速前的 1fcc32c 在 QEMU 虚拟 A 槽的结果。增量测试见 [SD 提速验证](docs/verification.md#sd-提速版增量验证)。M6GA Port 是本地按完整身份重新构建、并带换页修复的版本，不是已发布的 Port。未带该修复的 Port 搭配 v0.1.1 和 v0.1.2 时，都曾在启动阶段偶发停住。
+下表为 SD 提速前的 1fcc32c 在 QEMU 虚拟 A 槽的结果。M6GA Port 是本地按完整身份重新构建、并带换页修复的版本，不是已发布的 Port。未带该修复的 Port 搭配 v0.1.1 和 v0.1.2 时，都曾在启动阶段偶发停住。
 
 | 项目 | 结果 |
 |---|---|
@@ -88,13 +97,13 @@ v0.1.2 另外监听五个更早的应用阶段事件。模拟器冷启动记录�
 - B 槽和双卡同时使用，模拟器只有 A 槽。
 - v0.1.2 发布说明中的约 5 秒关机超时没有复现，原因仍未确定。
 
-更多细节见 [结论文档](docs/v0.1.3-notes.md) 和 [完整测试记录](docs/verification.md)。
+更多细节见 [结论文档](docs/v0.1.3-notes.md) 和 [验收与历史记录](docs/verification.md)。
 
-## 从差分恢复完整固件（v0.1.3 历史示例）
+## 从差分恢复完整固件
 
-适用于 **Nikon Z6III C2.01**。只需要 Python 3.11 或更高版本的标准库，无需 RSA 密钥、LLVM 或解包工具。整个合成过程在电脑上完成。
+适用于 **Nikon Z6III C2.01**。下表对应当前 v0.1.4 Release，只需要 Python 3.11 或更高版本的标准库，无需 RSA 密钥、LLVM 或解包工具。整个合成过程在电脑上完成。
 
-1. 在 [v0.1.3 Release](https://github.com/Make-Z63-Great-Again/M6GA-Loader/releases/tag/v0.1.3) 下载源码压缩包和 `z63-c201.z63diff`，解压源码。该链接在 v0.1.3 发布后才有效，发布前请按 [v0.1.2 的说明](https://github.com/Make-Z63-Great-Again/M6GA-Loader/blob/v0.1.2/README.md#从差分恢复完整固件) 操作。走差分路线只需要这两项。`.zplugin` 供 ZFlashKit 使用。
+1. 在 [v0.1.4 Release](https://github.com/Make-Z63-Great-Again/M6GA-Loader/releases/tag/v0.1.4) 下载 `z63-c201.z63diff` 和该标签对应的源码压缩包，解压源码。走差分路线只需要这两项。`.zplugin` 供 ZFlashKit 直接使用，无需再合成固件。
 2. 从尼康获取原版 C2.01 更新文件 `Z6_3_0201.bin`。把它和 `z63-c201.z63diff` 放在解压后的 `loader.py` 同一目录。
 3. 在该目录打开终端，按操作系统执行下面的一条命令。默认输出到新文件 `restored/Z6_3_0201.bin`，保留原版文件。若输出文件已存在，请更换输出路径。
 
@@ -114,14 +123,18 @@ py -3 loader.py apply --profile profiles/z63-c201.toml --original Z6_3_0201.bin 
 
 工具会核对原版文件、差分校验和、记录边界及合成结果。成功后，请将终端输出的 `modified_sha256` 与下表最后一行对照。任一校验失败或摘要不同，请停止使用该文件。
 
-| v0.1.3 文件 | SHA-256 |
-|---|---|
-| 原厂 C2.01 更新包 | `2369c01dcc194c1b9517e91ad2ee8bab8ff03cf52635473404ce8553b59ce131` |
-| z63-c201.z63diff | `5935a06d63d5a52251a76bdfe7ac8015cb385e99463597ac51a1ae063537bffd` |
-| restored/Z6_3_0201.bin | `e2205e42fd360604c44482d0182680e4728099606b9d3890841eefcb59d226b6` |
+| v0.1.4 文件 | 字节 | SHA-256 |
+|---|---:|---|
+| 原厂 C2.01 更新包 | 117,641,453 | `2369c01dcc194c1b9517e91ad2ee8bab8ff03cf52635473404ce8553b59ce131` |
+| bootstrap.bin | 8,160 | `77a65d3ce1c2172f4782901755e107524c3b18a73ef025f4efe9bcd57c2b401c` |
+| z63-ultra-c201-loader.zplugin | 32,024 | `179420b84e9dfae338c7da4a1161cd00e455f1e2e84c1d67184f25431c74c7e5` |
+| z63-c201.z63diff | 8,330 | `f3f0c5e77057a65427d1f4ba57158cf1e38ab2ae84ce9e6f32610aabe7c2b6c8` |
+| restored/Z6_3_0201.bin（合成后的修改版固件） | 117,641,453 | `9b1c423e55e84b3fe711c6e8616dd688e4d50b97ff9f5b2e8c4ae9baf9de974f` |
+
+[验证记录](docs/verification.md) 给出了用原厂包和发布密钥对 v0.1.4 的重新构建结果。两条注入路径、原厂往返、重封包和差分还原均通过；本地生成的 zplugin 与差分同 GitHub Release 资产逐字节一致。
 
 > [!WARNING]
-> 合成的文件是修改版固件，版本号仍为 C2.01。校验通过仅证明文件与本次发布的目标一致。机身可能拒绝同版本升级。请勿将差分文件直接交给机身升级程序。运行时和插件需另外准备，部分 Port 组合曾出现关机后无法再次开机，详见[验证边界](docs/verification.md#真机验证边界)。
+> 合成的文件是修改版固件，版本号仍为 C2.01。校验通过仅证明文件与本次发布的目标一致。机身可能拒绝同版本升级。请勿将差分文件直接交给机身升级程序。运行时和插件需另外准备；v0.1.4 的真机结果目前仅覆盖单 SD B 槽，详见[验证边界](docs/verification.md#真机验证边界)。
 
 开发者可通过 [loader.py diff 生成差分](docs/build.md#完整固件二进制差分)。
 

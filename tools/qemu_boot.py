@@ -18,12 +18,13 @@ RESULTS = 'OK ARGUMENT STATE CAPABILITY BUDGET BUSY STALE TIMEOUT IO BOUNDS INTE
 
 
 def decode(data):
-    w = struct.unpack_from('<14I', data)
+    w = struct.unpack_from('<17I', data)
     return dict(phase=w[0], gate=w[1], drive=chr(w[4] & 255) if w[4] >> 8 == 0x465844 else None,
                 stage=w[5], stage_name=STAGES[w[5]] if w[5] < len(STAGES) else "UNKNOWN",
                 result=w[6], name=RESULTS[w[6]] if w[6] < len(RESULTS) else 'UNKNOWN',
                 abi=w[7], flags=w[8], progress=w[9], alias=hex(w[10] + (w[11] << 32)),
-                mount=w[12], events=hex(w[13]))
+                mount=w[12], events=hex(w[13]), pending_mount=w[14], open_trace=w[15],
+                seen_shutdown=w[16])
 
 
 def rt_log(image):
@@ -105,10 +106,10 @@ def run(args, kind, source, tmp):
             state = None
             for tick in range(max(24, args.dwell + 1)):
                 time.sleep(1)
-                line = query('human-monitor-command', **{'command-line': 'x /14wx 0x401ff000'})
+                line = query('human-monitor-command', **{'command-line': 'x /17wx 0x401ff000'})
                 words = [int(x, 16) for x in re.findall('0x([a-fA-F0-9]{8})', line)]
-                if len(words) == 14:
-                    cur = decode(struct.pack('<14I', *words))
+                if len(words) == 17:
+                    cur = decode(struct.pack('<17I', *words))
                     if cur['abi'] == 3:
                         state = cur
                         if state["phase"] == 4 and tick + 1 >= args.dwell:
@@ -168,7 +169,7 @@ if __name__ == '__main__':
     parser.add_argument('--check-rt-ui', action='store_true',
                         help='check Z63RT v0.1.4 My Menu and d17 on all three EG CPUs twice')
     parser.add_argument('--dwell', type=int, default=12, help='minimum seconds before OFF')
-    parser.add_argument('--control', type=Path, help='decode a 56-byte control page prefix offline')
+    parser.add_argument('--control', type=Path, help='decode a 68-byte control page prefix offline')
     for name in ('qemu', 'eg', 'wl', 'rt'):
         parser.add_argument('--'+name, type=Path)
     opts = parser.parse_args()
@@ -178,7 +179,7 @@ if __name__ == '__main__':
         parser.error('--check-rt-ui requires --rt')
     if opts.control:
         with opts.control.open('rb') as stream:
-            print(json.dumps(decode(stream.read(56))))
+            print(json.dumps(decode(stream.read(68))))
     elif opts.eg and opts.qemu and (opts.wl or opts.rt):
         for flavor in ('wl', 'rt'):
             card = getattr(opts, flavor)
