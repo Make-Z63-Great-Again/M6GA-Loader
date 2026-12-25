@@ -1,6 +1,6 @@
 # 从挂载到 BOOT.BIN
 
-本页记录 C2.01 双卡版的实际行为。启动入口见 [card_boot_entry.c](../src/card_boot_entry.c)，卡服务及页表操作见 [card_boot_native.c](../src/card_boot_native.c)。本页对应 v0.1.4 预发布版，构建使用 `FX_Z63_ASYNC_BOOT`。源码保留的其他平台分支和旧诊断策略不参与此构建。
+本页记录 C2.01 双卡版的实际行为。启动入口见 [card_boot_entry.c](../src/card_boot_entry.c)，卡服务及页表操作见 [card_boot_native.c](../src/card_boot_native.c)。本页对应已发布的 v0.1.4，构建使用 `FX_Z63_ASYNC_BOOT`。源码保留的其他平台分支和旧诊断策略不参与此构建。
 
 ## 启动顺序
 

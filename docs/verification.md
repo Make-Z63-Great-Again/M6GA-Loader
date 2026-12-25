@@ -118,7 +118,7 @@ python3 tools/qemu_boot.py --qemu "$QEMU_ROOT" --eg "$INJECTED" --wl "$M6GA_RAW"
 
 QEMU 虚拟 A 槽通过 Z63RT gamepad 六插件和主线 Fenestra 的菜单、关机检查。该候选阶段只插 SD 的冷启动尚待真机验证；该项后来由最终 v0.1.4 在单 SD B 槽完成，见上方发布验证。
 
-### 最终预发布版（`sd5warm`）
+### 正式发布版（`sd5warm`）
 
 - 移除 `0x17a00000` EXS 槽位检测与 `100 ms` 激进快路径，收紧事件分发仅处理挂载完成（25）、应用就绪（20）、关机（8）与热恢复（16），统一等待完整 `500 ms` 稳定期并在 `10 s` 内每 `250 ms` 轮询 A/B。
 - 新增未断电热恢复重置（控制页 `+64`）：`SHUTDOWN`（8）记录关机标志；`READY`/`SKIPPED` 下收到 `16`/`20`/`25` 且 `powered()` 为真时重置控制页并重新加载。
