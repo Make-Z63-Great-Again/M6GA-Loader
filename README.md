@@ -1,9 +1,9 @@
 # M6GA-Loader
 
 > [!WARNING]
-> **v0.1.4 预发布版（Pre-release）。** 已在 Nikon Z6III C2.01 真机（拔掉 Type-C，单 SD B 槽）通过冷启动与关机后立刻开机热恢复验证；更多双卡组合持续观察中。
+> **v0.1.5 预发布版（Pre-release）。** 在 v0.1.4 基础上新增 ABI 3 向后兼容的 Loader 版本号透传（供 `M6GA-Fenestra v0.3.0-alpha.2+` 在「关于 Fenestra」与启动日志中显示）。
 
-Loader 校验完整原厂 C2.01 EG 和 CRC16 后，用去掉末尾两个字节的原厂正文计算交接摘要，恢复 v0.1.1 的 `P_236BBD`。推荐搭配 [Z63RT v0.1.5](https://github.com/Make-Z63-Great-Again/z63-runtime/releases/tag/v0.1.5) 使用（其双身份 BOOT 可识别 `P_236BBD`，并支持冷启动加速与未断电热恢复）。仅接受 `P_D78E4D` 的旧 Port 需要重新构建，改文件名无效。
+Loader 校验完整原厂 C2.01 EG 和 CRC16 后，用去掉末尾两个字节的原厂正文计算交接摘要，恢复 v0.1.1 的 `P_236BBD`。推荐搭配 [Z63RT v0.1.5](https://github.com/Make-Z63-Great-Again/z63-runtime/releases/tag/v0.1.5) 或 `M6GA-Fenestra v0.3.0-alpha.2+` 使用。仅接受 `P_D78E4D` 的旧 Port 需要重新构建，改文件名无效。
 
 > [!important]
 > 该 Loader 有两种加载方式。

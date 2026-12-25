@@ -15,7 +15,10 @@ _Static_assert(FX_CARD_PAYLOAD_ABI == FX_BOOT_PAYLOAD_ABI_VER, "payload ABI cons
 #define LOADER_FLAGS (\
                       FX_CARD_BOOT_FLAG_FNB3_EXT_HDR | FX_CARD_BOOT_FLAG_CONTROL_VER | \
                       FX_CARD_BOOT_FLAG_PIE_DDR | FX_CARD_BOOT_FLAG_MULTI_ROOT | \
-                      FX_CARD_BOOT_FLAG_PROGRESS_LEASE)
+                      FX_CARD_BOOT_FLAG_PROGRESS_LEASE | FX_CARD_BOOT_FLAG_LOADER_VERSION)
+#ifndef FX_BOOT_LOADER_VERSION
+#define FX_BOOT_LOADER_VERSION FX_LOADER_VERSION_PACK(0u, 1u, 5u, 0u)
+#endif
 #ifndef FX_BOOT_DDR_MIN
 #define FX_BOOT_DDR_MIN UINT64_C(0xa00000000)
 #endif
@@ -575,7 +578,7 @@ retry_mount:
         .payload_flags = staged.header.flags,
         .header_extra = staged.extra_bytes ? staged.extra : 0,
         .header_extra_bytes = staged.extra_bytes,
-        .reserved = 0u,
+        .reserved = FX_BOOT_LOADER_VERSION,
         .image_base = staged.image_base,
         .image_rx_bytes = staged.image_rx_bytes,
         .image_mem_bytes = staged.image_mem_bytes,

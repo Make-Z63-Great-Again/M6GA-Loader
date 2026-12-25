@@ -70,4 +70,6 @@ PIE 载荷依次存放 RX、RW 文件数据和紧凑的 32 位相对重定位偏
 
 v0.1.4 记录实际收到的 APP_READY（事件 20）。如果当时电源条件不满足，只登记事件，不创建任务或打开文件。交接 BOOT 时把已登记的事件同步到 +4 的 FX_BOOT_GATE_APP_READY（0x2000），晚到的事件在分发时补记。挂载完成（事件 25）不能代替 APP_READY。主线 Fenestra 根据此标志启动延后执行的菜单和插件初始化。
 
+v0.1.5 在 `FxCardPayloadBoot.loader_flags` 新增 `FX_CARD_BOOT_FLAG_LOADER_VERSION`（bit 7），并通过现有 `reserved` 字段（偏移 100）向后兼容地透传打包后的 Loader 版本号（`0x00010500` 表示 `v0.1.5`：高到低依次为 `major / minor / patch / pre`）。结构体长度保持 144 B，旧版 Port 忽略该位即可。
+
 READY 只说明入口已返回。判断菜单、插件和关机行为需要运行时自己的证据。独立 BOOT 可以不填写 Fenestra Core 的阶段字段。当前正式 Loader 不主动写 BOOT.LOG。

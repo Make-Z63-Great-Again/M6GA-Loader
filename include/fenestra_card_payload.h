@@ -34,6 +34,18 @@
 #define FX_CARD_BOOT_FLAG_PIE_DDR        (1u << 4)
 #define FX_CARD_BOOT_FLAG_MULTI_ROOT     (1u << 5)
 #define FX_CARD_BOOT_FLAG_PROGRESS_LEASE (1u << 6)
+#define FX_CARD_BOOT_FLAG_LOADER_VERSION (1u << 7)
+/* Packed loader version stored in FxCardPayloadBoot.reserved (offset 100) when
+ * FX_CARD_BOOT_FLAG_LOADER_VERSION is set in loader_flags:
+ *   bits [31:24]=major, [23:16]=minor, [15:8]=patch, [7:0]=pre
+ *   (0 = unqualified/final; 1..63 = alpha.N; 64..127 = beta.N; 128..191 = rc.N). */
+#define FX_LOADER_VERSION_PACK(maj, min, pat, pre) \
+    ((((uint32_t)(maj) & 0xffu) << 24) | (((uint32_t)(min) & 0xffu) << 16) | \
+     (((uint32_t)(pat) & 0xffu) << 8) | ((uint32_t)(pre) & 0xffu))
+#define FX_LOADER_VERSION_MAJOR(v) (((v) >> 24) & 0xffu)
+#define FX_LOADER_VERSION_MINOR(v) (((v) >> 16) & 0xffu)
+#define FX_LOADER_VERSION_PATCH(v) (((v) >> 8) & 0xffu)
+#define FX_LOADER_VERSION_PRE(v)   ((v) & 0xffu)
 #define FX_CARD_BOOT_V1_BYTES 48u
 #define FX_CARD_BOOT_V2_MIN_BYTES 88u
 #define FX_CARD_BOOT_V3_MIN_BYTES 144u
@@ -70,6 +82,7 @@ typedef struct {
     uint32_t boot_drive,payload_flags;
     /* Borrowed FNB3 extension metadata [24..header_bytes) valid during entry(). */
     const void *header_extra;
+    /* Packed Loader version when FX_CARD_BOOT_FLAG_LOADER_VERSION is set. */
     uint32_t header_extra_bytes,reserved;
     /* v1.0 loader_abi = 3 PIE DDR runtime bounds & MMU RX/RW protector (offset 104+): */
     uint64_t image_base;
