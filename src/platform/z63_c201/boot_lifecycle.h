@@ -29,9 +29,9 @@ static FxCardMountState worker_mount_state(void *context) {
 }
 
 /* Wait for power, the stock UI and a mounted card, timed by the system counter
- * because the delay service counts timer interrupts. Always wait the full
- * 500 ms stability window after power and stock UI are present, without
- * reading slot-detect hardware registers. */
+ * because the delay service counts timer interrupts. Use the 150 ms confirm
+ * window after an explicit CARD_MOUNT (event 25); keep the conservative 500 ms
+ * window when only APP_READY + drive status latched readiness. */
 static FxResult await_card(FxCardBootDrive *card) {
     uintptr_t a=card->alias;
     uint64_t slow_deadline=UINT64_MAX;
@@ -50,7 +50,11 @@ static FxResult await_card(FxCardBootDrive *card) {
                 state=FX_CARD_MOUNT_READY;
             }
             if (state==FX_CARD_MOUNT_READY) {
-                if (slow_deadline==UINT64_MAX) slow_deadline=now+MOUNT_CONFIRM_MS;
+                if (slow_deadline==UINT64_MAX) {
+                    uint32_t confirm_ms=(events & (1u<<FX_BOOT_CARD_MOUNT))
+                        ? MOUNT_CONFIRM_FAST_MS : MOUNT_CONFIRM_MS;
+                    slow_deadline=now+confirm_ms;
+                }
                 if (now>=slow_deadline) break;
             } else {
                 slow_deadline=UINT64_MAX;
@@ -65,9 +69,9 @@ static FxResult await_card(FxCardBootDrive *card) {
     return FX_OK; /* open_boot rechecks cancellation and mount before each open. */
 }
 
-/* Poll A then B every 250 ms until MOUNT_MS elapses from worker start.
- * A real mount authorizes A/B filesystem probes even if drive status lags;
- * APP_READY alone still requires a ready volume. */
+/* Poll A then B with stepped backoff (50/50/100/100/250 ms...) until MOUNT_MS
+ * elapses from worker start. A real mount authorizes A/B filesystem probes even
+ * if drive status lags; APP_READY alone still requires a ready volume. */
 static int32_t open_boot(FxCardBootDrive *card, int32_t open_rc[2], uint32_t *rounds_out) {
     char path[]=FX_BOOT_PAYLOAD_PATH;
     uint32_t round=0u;
@@ -88,7 +92,8 @@ static int32_t open_boot(FxCardBootDrive *card, int32_t open_rc[2], uint32_t *ro
             }
         }
         if (fx_card_boot_clock_ms(0)-card->began>=MOUNT_MS) break;
-        if (fx_card_boot_wait_ms(card,250u)!=FX_OK) break;
+        uint32_t wait_ms=round<=2u ? 50u : (round<=4u ? 100u : 250u);
+        if (fx_card_boot_wait_ms(card,wait_ms)!=FX_OK) break;
     }
     return -1;
 }
