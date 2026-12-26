@@ -4,7 +4,12 @@
 /* Internal to card_boot_entry.c. Host tests supply the same control-page
  * interface and simulate monotonic time, card events and power changes. */
 
-enum { POWER_DOWN_CANCEL = 16u };
+enum { POWER_DOWN_CANCEL = 16u, POWER_OK = 1u<<25 };
+
+static void latch_mount(uintptr_t alias) {
+    atomic_fetch_or(CTRL_W(alias,52u),1u<<FX_BOOT_CARD_MOUNT);
+    atomic_store(CTRL_W(alias,48u),FX_BOOT_MOUNT_READY);
+}
 
 /* Stock dispatch runs first. A charging wake may send APP_READY, then only 16. */
 static int dispatch_boot_event(uint32_t event) {
@@ -14,12 +19,12 @@ static int dispatch_boot_event(uint32_t event) {
     if (phase || event==POWER_DOWN_CANCEL) {
         uintptr_t a=fx_card_boot_active_alias();
         if (!fx_card_boot_alias_matches(a)) return 0;
-        uint32_t pw=power_word(a);
+        /* Only a boot last blocked by power may consume an idle cancellation. */
         if (!phase)
-            return !atomic_load(GATE_R) && (pw&(1u<<25)) &&
-                   (atomic_load(CTRL_W(a,52u)) & (1u<<FX_BOOT_APP_READY));
+            return !atomic_load(GATE_R) && !(atomic_load(CTRL_W(a,68u)) & POWER_OK) &&
+                   (atomic_load(CTRL_W(a,52u)) & (1u<<FX_BOOT_APP_READY)) && powered();
         if ((phase==READY || phase==SKIPPED) &&
-            atomic_load(CTRL_W(a,64u)) && (pw&(1u<<25))) {
+            atomic_load(CTRL_W(a,64u)) && (power_word(a)&POWER_OK)) {
             /* Only an explicit power-down cancellation resumes the same app. */
             atomic_fetch_and(CTRL_W(a,52u),event==POWER_DOWN_CANCEL ? 1u<<FX_BOOT_APP_READY : 0u);
             static const uint8_t reset_offs[]={64u,56u,48u,24u,20u,4u,0u};
@@ -28,8 +33,7 @@ static int dispatch_boot_event(uint32_t event) {
             return 1;
         }
         if (phase!=STARTED || event!=FX_BOOT_CARD_MOUNT) return 0;
-        atomic_fetch_or(CTRL_W(a,52u),1u<<event);
-        atomic_store(CTRL_W(a,48u),FX_BOOT_MOUNT_READY);
+        latch_mount(a);
         atomic_store(CTRL_W(a,56u),1u);
         phase=atomic_load(PHASE_R);
     }
@@ -37,12 +41,27 @@ static int dispatch_boot_event(uint32_t event) {
 }
 
 /* A mount may precede APP_READY. Latch it without allocating a worker stack. */
-static int record_boot_event(uintptr_t alias, uint32_t event, int power_ok) {
+static int record_boot_event(uintptr_t alias, uint32_t event) {
+    int power_ok=(power_word(alias)&POWER_OK)!=0u;
     uint32_t bit=1u<<event;
     uint32_t events=atomic_fetch_or(CTRL_W(alias,52u),bit)|bit;
     if (event==FX_BOOT_CARD_MOUNT)
         atomic_store(CTRL_W(alias,48u),FX_BOOT_MOUNT_READY);
     return (events & (1u<<FX_BOOT_APP_READY)) && (power_ok || event==FX_BOOT_CARD_MOUNT);
+}
+
+/* Publish idle before rechecking a mount that raced the last open attempt. */
+static int retry_late_mount(uintptr_t alias) {
+    atomic_fetch_and(CTRL_W(alias,52u),~(1u<<FX_BOOT_CARD_MOUNT));
+    (void)power_word(alias);
+    atomic_store(CTRL_W(alias,48u),0u);
+    atomic_store(CTRL_W(alias,0u),0u);
+    if (!atomic_load(CTRL_W(alias,56u))) return 0;
+    uint32_t idle=0;
+    if (!atomic_compare_exchange_strong(CTRL_W(alias,0u),&idle,STARTED)) return 0;
+    atomic_fetch_or(CTRL_W(alias,4u),FX_BOOT_GATE_START_OPEN);
+    latch_mount(alias);
+    return 1;
 }
 
 /* Wait until handoff to keep the empty-card gate restartable. */
@@ -147,6 +166,7 @@ static void cancel_pending_load(void) {
     if (!phase) {
         atomic_store(CTRL_W(alias,52u),0u);
         atomic_store(CTRL_W(alias,48u),0u);
+        atomic_store(CTRL_W(alias,56u),0u);
         return;
     }
     atomic_store_explicit(CTRL_W(alias,64u),1u,memory_order_release);

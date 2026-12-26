@@ -49,7 +49,8 @@ int fx_card_boot_control_ready(void) { return 1; }
 static int powered(void) { return on; }
 static uint32_t power_word(uintptr_t a) {
     assert(a==(uintptr_t)control);
-    return on ? 1u<<25 : 0u;
+    control[17]=on ? 1u<<25 : 0u;
+    return control[17];
 }
 static int stock_ui_present(void) { return fake_ms>=ui_ready && fake_ms!=ui_dip; }
 static int drive_ready(char drive) {
@@ -114,13 +115,13 @@ int main(void) {
 
     /* A mount alone cannot release Fenestra's deferred APP_READY work. */
     reset();
-    assert(!record_boot_event(card.alias,FX_BOOT_CARD_MOUNT,1));
+    assert(!record_boot_event(card.alias,FX_BOOT_CARD_MOUNT));
     assert(control[12]==FX_BOOT_MOUNT_READY);
     publish_app_ready(card.alias);
     assert(control[1]==FX_BOOT_GATE_START_OPEN);
     assert(await_card(&card)==FX_EMPTY && !probes && !opens[0] && !opens[1]);
     card.began=card.last=fake_ms;
-    assert(record_boot_event(card.alias,FX_BOOT_APP_READY,1));
+    assert(record_boot_event(card.alias,FX_BOOT_APP_READY));
     assert(await_card(&card)==FX_OK && fake_ms==MOUNT_MS+MOUNT_CONFIRM_FAST_MS);
     control[1]|=FX_BOOT_GATE_ATTACHED;
     publish_app_ready(card.alias);
@@ -133,7 +134,7 @@ int main(void) {
     assert(!dispatch_boot_event(16u));
     on=0;
     assert(dispatch_boot_event(FX_BOOT_APP_READY));
-    assert(!record_boot_event(card.alias,FX_BOOT_APP_READY,on));
+    assert(!record_boot_event(card.alias,FX_BOOT_APP_READY));
     assert(!probes && !opens[0] && !opens[1]);
     assert(!dispatch_boot_event(16u));
     on=1;
@@ -144,7 +145,7 @@ int main(void) {
     assert(!dispatch_boot_event(16u));
     control[1]=0;
     assert(dispatch_boot_event(16u));
-    assert(record_boot_event(card.alias,16u,on));
+    assert(record_boot_event(card.alias,16u));
     control[0]=STARTED;
     assert(!dispatch_boot_event(16u));
     b_at=0; response[1]=17;
@@ -152,6 +153,51 @@ int main(void) {
     assert(open_boot(&card,open_rc,&rounds)==17 && !opens[0] && opens[1]==1);
     control[0]=READY;
     assert(!dispatch_boot_event(16u));
+
+    /* An empty boot must not turn repeated USB notifications into more I/O. */
+    reset();
+    control[0]=control[1]=0;
+    on=0;
+    assert(!record_boot_event(card.alias,FX_BOOT_APP_READY));
+    on=1;
+    assert(dispatch_boot_event(16u) && record_boot_event(card.alias,16u));
+    control[0]=STARTED;
+    control[1]=FX_BOOT_GATE_START_OPEN;
+    assert(!dispatch_boot_event(FX_BOOT_CARD_MOUNT));
+    assert(!dispatch_boot_event(FX_BOOT_CARD_MOUNT));
+    b_at=0;
+    assert(await_card(&card)==FX_OK);
+    assert(open_boot(&card,open_rc,&rounds)<0 && opens[0] && opens[1]);
+    control[1]=0;
+    assert(!retry_late_mount(card.alias));
+    assert(!control[0] && !control[12] && !(control[13]&(1u<<FX_BOOT_CARD_MOUNT)));
+    for (unsigned i=0;i<32u;++i) assert(!dispatch_boot_event(16u));
+    on=0;
+    assert(dispatch_boot_event(FX_BOOT_APP_READY));
+    assert(!record_boot_event(card.alias,FX_BOOT_APP_READY));
+    on=1;
+    assert(dispatch_boot_event(16u) && record_boot_event(card.alias,16u));
+    assert(!dispatch_boot_event(16u));
+    control[0]=STARTED;
+    control[1]=FX_BOOT_GATE_START_OPEN;
+    card.began=card.last=fake_ms;
+    unsigned before=opens[0];
+    response[1]=17;
+    assert(await_card(&card)==FX_OK && fake_ms==card.began+500);
+    assert(open_boot(&card,open_rc,&rounds)==17 && opens[0]==before);
+
+    /* A power drop while polling can be retried once power returns. */
+    reset();
+    control[13]=1u<<FX_BOOT_APP_READY;
+    control[1]=0;
+    on=0;
+    assert(!retry_late_mount(card.alias));
+    assert(!dispatch_boot_event(16u));
+    on=1;
+    assert(dispatch_boot_event(16u) && record_boot_event(card.alias,16u));
+    assert(!dispatch_boot_event(16u));
+    assert(dispatch_boot_event(FX_BOOT_CARD_MOUNT));
+    assert(record_boot_event(card.alias,FX_BOOT_CARD_MOUNT));
 
     /* A late mount during startup is for the existing worker. */
     reset();
@@ -166,24 +212,26 @@ int main(void) {
     assert(dispatch_boot_event(16u));
     assert(!control[0] && !control[1] && !control[12] && !control[14] && !control[16]);
     assert(control[13]==(1u<<FX_BOOT_APP_READY));
-    assert(record_boot_event(card.alias,16u,on));
+    assert(record_boot_event(card.alias,16u));
 
     /* A fresh mount after shutdown must wait for a fresh APP_READY. */
     control[0]=SKIPPED;
     cancel_pending_load();
     assert(dispatch_boot_event(FX_BOOT_CARD_MOUNT));
-    assert(!record_boot_event(card.alias,FX_BOOT_CARD_MOUNT,on));
+    assert(!record_boot_event(card.alias,FX_BOOT_CARD_MOUNT));
     assert(!dispatch_boot_event(16u));
     assert(dispatch_boot_event(FX_BOOT_APP_READY));
-    assert(record_boot_event(card.alias,FX_BOOT_APP_READY,on));
+    assert(record_boot_event(card.alias,FX_BOOT_APP_READY));
 
     /* An idle shutdown invalidates APP_READY even if a later cancel is powered. */
     reset();
     control[0]=control[1]=0;
-    assert(!record_boot_event(card.alias,FX_BOOT_APP_READY,0));
+    on=0;
+    assert(!record_boot_event(card.alias,FX_BOOT_APP_READY));
+    on=1;
     cancel_pending_load();
     assert(!dispatch_boot_event(16u));
-    assert(!record_boot_event(card.alias,FX_BOOT_CARD_MOUNT,1));
+    assert(!record_boot_event(card.alias,FX_BOOT_CARD_MOUNT));
     assert(!dispatch_boot_event(16u));
     assert(!probes && !opens[0] && !opens[1]);
 
@@ -256,6 +304,12 @@ int main(void) {
     reset();
     control[13]=1u<<FX_BOOT_APP_READY; mount_at=9990;
     assert(await_card(&card)==FX_EMPTY && fake_ms==10000 && control[14]);
+    control[1]=0;
+    assert(retry_late_mount(card.alias));
+    assert(control[0]==STARTED && control[1]==FX_BOOT_GATE_START_OPEN);
+    assert(control[12]==FX_BOOT_MOUNT_READY && (control[13] & (1u<<FX_BOOT_CARD_MOUNT)));
+    card.began=card.last=fake_ms;
+    assert(await_card(&card)==FX_OK && fake_ms==10150);
 
     /* No card: APP_READY polls for 10 s, idle wait makes no drive query. */
     reset();

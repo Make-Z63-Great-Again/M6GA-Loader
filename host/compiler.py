@@ -49,7 +49,7 @@ SECTIONS {{
 }}
 ''', encoding='ascii')
     elf, binary = out/'bootstrap.elf', out/'bootstrap.bin'
-    run(ld,'-m','aarch64elf','-T',script,'--no-undefined','--gc-sections',
+    run(ld,'-m','aarch64elf','-T',script,'--no-undefined','--gc-sections','--icf=safe',
         f'--defsym=fx_card_boot_continue={continuation:#x}',*objects,'-o',elf,timeout=timeout)
     run(objcopy,'-O','binary',elf,binary,timeout=timeout)
     [entry] = [int(line.split()[0],16) for line in run(nm,'--defined-only',elf,timeout=timeout).splitlines()

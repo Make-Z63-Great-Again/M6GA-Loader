@@ -412,7 +412,7 @@ static int32_t open_payload(void *context, const char *path, uint32_t mode) {
 
 #if defined(FX_Z63_DIAG) || defined(FX_Z63_ASYNC_BOOT)
 /* Boot-only exact-size reader. The Core keeps its original IO ABI. */
-static FxResult read_boot(BootDiag *d, StageContext *ctx) {
+static __attribute__((noinline)) FxResult read_boot(BootDiag *d, StageContext *ctx) {
 #ifdef FX_Z63_ASYNC_BOOT
     FxResult readiness=await_card(&d->card);
     if (readiness!=FX_OK) return readiness;
@@ -558,15 +558,8 @@ retry_mount: ;
      * a spinning task. Pair with the dispatcher's store then phase recheck. */
     uint32_t open_gate=FX_BOOT_GATE_START_OPEN;
     if (result==FX_EMPTY && atomic_compare_exchange_strong(CTRL_W(alias,4u),&open_gate,0u)) {
-        /* Leave the gate clear so that any later boot event can start again. */
-        atomic_store(CTRL_W(alias,48u),0u);
-        atomic_store(CTRL_W(alias,0u),0u);
-        if (!atomic_load(CTRL_W(alias,56u))) return;
-        uint32_t idle=0;
-        if (!atomic_compare_exchange_strong(CTRL_W(alias,0u),&idle,STARTED)) return;
-        atomic_fetch_or(CTRL_W(alias,4u),FX_BOOT_GATE_START_OPEN);
-        atomic_store(CTRL_W(alias,48u),FX_BOOT_MOUNT_READY);
-        goto retry_mount;
+        if (retry_late_mount(alias)) goto retry_mount;
+        return;
     }
     uint32_t gate=atomic_load(GATE_R);
     if (gate&FX_BOOT_GATE_ABORT) result=(gate&FX_BOOT_GATE_BARRIER_EXPIRED)?FX_TIMEOUT:FX_INTERRUPTED;
@@ -670,7 +663,7 @@ static void start(uint32_t gate_bits) {
     atomic_store_explicit(CTRL_W(alias, 28u), FX_BOOT_LOADER_ABI, memory_order_release);
     atomic_store_explicit(CTRL_W(alias, 32u), LOADER_FLAGS, memory_order_release);
 #ifdef FX_Z63_ASYNC_BOOT
-    if (!record_boot_event(alias,event,(power_word(alias)&(1u<<25))!=0u)) return;
+    if (!record_boot_event(alias,event)) return;
     if (atomic_load(GATE_R)&FX_BOOT_GATE_ABORT) return;
 #endif
     if (gate_bits) atomic_fetch_or_explicit(CTRL_W(alias, 4u), gate_bits, memory_order_release);
