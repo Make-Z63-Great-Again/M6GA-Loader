@@ -1,6 +1,6 @@
 # 从挂载到 BOOT.BIN
 
-本页记录 C2.01 双卡版的实际行为。启动入口见 [card_boot_entry.c](../src/card_boot_entry.c)，卡服务及页表操作见 [card_boot_native.c](../src/card_boot_native.c)。本页对应 v0.1.6 开发修订版，构建使用 `FX_Z63_ASYNC_BOOT`。源码保留的其他平台分支和旧诊断策略不参与此构建。
+本页记录 C2.01 双卡版的实际行为。启动入口见 [card_boot_entry.c](../src/card_boot_entry.c)，卡服务及页表操作见 [card_boot_native.c](../src/card_boot_native.c)。本页对应 v0.1.7 开发版，构建使用 `FX_Z63_ASYNC_BOOT`。源码保留的其他平台分支和旧诊断策略不参与此构建。
 
 ## 启动顺序
 
@@ -69,7 +69,7 @@ PIE 载荷依次存放 RX、RW 文件数据和紧凑的 32 位相对重定位偏
 | +64 | Loader 内部关机观察位（`seen_shutdown`）。收到关机事件（8）时置位；在 `READY`/`SKIPPED` 且未断电重开时，结合 `powered()` 与事件 `16`/`20`/`25` 触发控制页重置与重新加载。 |
 | +68 | Loader 内部电源状态快照（`power_word`），用于诊断 USB 连接或热恢复时 `powered()` 判定：`[7:0]`=`0xa035cef28`（Sysc 状态：0 初始化、1 运行、2 关机中、3 已关机）、`[15:8]`=`+13`（事件 15 `BSSendPowerDownDone` 锁存）、`[23:16]`=`+24`（待处理关机请求码）、`[24]`=AT 地址翻译失败、`[25]`=`powered()` 结果、`[26]`=`+20`（事件 16 `BSSendPowerDownCancelDone` 锁存）。 |
 
-如果 APP_READY 到达时电源条件不满足，仅登记事件。挂卡任务在电源和界面就绪前不会打开文件。交接 BOOT 时将已登记的 APP_READY 同步到 +4 的 FX_BOOT_GATE_APP_READY（0x2000），使空卡重试期间的启动门禁保持可重置。
+v0.1.7 透传 `0x00010700`。APP_READY 到达时若电源未就绪，仅登记事件。随后即使没有新的挂卡通知，事件 16 也可在控制页映射有效、任务空闲、门禁为零、电源恢复并保有 APP_READY 时重新尝试启动。空闲时收到关机事件会清除此记录。事件 16 本身不能替代 APP_READY 或挂卡确认。交接 BOOT 时将已登记的 APP_READY 同步到 +4 的 FX_BOOT_GATE_APP_READY（0x2000），使空卡重试期间的启动门禁保持可重置。
 
 v0.1.5 在 `FxCardPayloadBoot.loader_flags` 新增 `FX_CARD_BOOT_FLAG_LOADER_VERSION`（bit 7），并通过现有 `reserved` 字段（偏移 100）向后兼容地透传打包后的 Loader 版本号（`0x00010500` 表示 `v0.1.5`：高到低依次为 `major / minor / patch / pre`）。结构体长度保持 144 B，旧版 Port 忽略该位即可。
 

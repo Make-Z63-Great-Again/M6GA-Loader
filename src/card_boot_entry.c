@@ -17,7 +17,7 @@ _Static_assert(FX_CARD_PAYLOAD_ABI == FX_BOOT_PAYLOAD_ABI_VER, "payload ABI cons
                       FX_CARD_BOOT_FLAG_PIE_DDR | FX_CARD_BOOT_FLAG_MULTI_ROOT | \
                       FX_CARD_BOOT_FLAG_PROGRESS_LEASE | FX_CARD_BOOT_FLAG_LOADER_VERSION)
 #ifndef FX_BOOT_LOADER_VERSION
-#define FX_BOOT_LOADER_VERSION FX_LOADER_VERSION_PACK(0u, 1u, 6u, 0u)
+#define FX_BOOT_LOADER_VERSION FX_LOADER_VERSION_PACK(0u, 1u, 7u, 0u)
 #endif
 #ifndef FX_BOOT_DDR_MIN
 #define FX_BOOT_DDR_MIN UINT64_C(0xa00000000)
@@ -801,34 +801,7 @@ uint64_t fx_card_boot_dispatch(void *message, uint32_t synchronous) {
 #ifdef FX_Z63_ASYNC_BOOT
     if (event == FX_BOOT_SHUTDOWN) cancel_pending_load();
     uint64_t result=fx_card_boot_original(message,synchronous);
-    if (event!=FX_BOOT_CARD_MOUNT && event!=FX_BOOT_APP_READY && event!=16u) return result;
-    int resumed=0;
-    if (fx_card_boot_control_ready()) {
-        uint32_t phase=atomic_load(PHASE_R);
-        if (phase) {
-            uintptr_t a=fx_card_boot_active_alias();
-            if (!fx_card_boot_alias_matches(a)) return result;
-            uint32_t pw=power_word(a);
-            if ((phase==READY || phase==SKIPPED) &&
-                atomic_load(CTRL_W(a,64u)) && (pw&(1u<<25))) {
-                /* Only an explicit power-down cancellation resumes the same app. */
-                atomic_fetch_and(CTRL_W(a,52u),event==16u ? 1u<<FX_BOOT_APP_READY : 0u);
-                static const uint8_t reset_offs[]={64u,56u,48u,24u,20u,4u,0u};
-                for (unsigned i=0u;i<sizeof(reset_offs);++i)
-                    atomic_store(CTRL_W(a,reset_offs[i]),0u);
-                phase=0u;
-                resumed=1;
-            } else {
-                if (phase!=STARTED || event!=FX_BOOT_CARD_MOUNT) return result;
-                atomic_fetch_or(CTRL_W(a,52u),1u<<event);
-                atomic_store(CTRL_W(a,48u),FX_BOOT_MOUNT_READY);
-                atomic_store(CTRL_W(a,56u),1u);
-                phase=atomic_load(PHASE_R);
-            }
-        }
-        if (phase || (event!=FX_BOOT_CARD_MOUNT && atomic_load(GATE_R))) return result;
-    }
-    if (event!=16u || resumed) start(event);
+    if (dispatch_boot_event(event)) start(event);
     return result;
 #else
     /* Slot-0 mount latch: the stock CardMountComplete event is the documented

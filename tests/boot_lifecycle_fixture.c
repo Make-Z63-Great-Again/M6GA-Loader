@@ -47,6 +47,10 @@ uintptr_t fx_card_boot_active_alias(void) { return (uintptr_t)control; }
 int fx_card_boot_alias_matches(uintptr_t a) { return mapped && a==(uintptr_t)control; }
 int fx_card_boot_control_ready(void) { return 1; }
 static int powered(void) { return on; }
+static uint32_t power_word(uintptr_t a) {
+    assert(a==(uintptr_t)control);
+    return on ? 1u<<25 : 0u;
+}
 static int stock_ui_present(void) { return fake_ms>=ui_ready && fake_ms!=ui_dip; }
 static int drive_ready(char drive) {
     assert(on && fake_ms>=ui_ready && (control[13] & (1u<<FX_BOOT_APP_READY)));
@@ -123,12 +127,65 @@ int main(void) {
     publish_app_ready(card.alias);
     assert(control[1]==(FX_BOOT_GATE_START_OPEN|FX_BOOT_GATE_ATTACHED|8192u));
 
-    /* Charging wake records APP_READY but does not arm a task on its own. */
+    /* USB charging can deliver APP_READY before power, then only cancel-down. */
     reset();
-    assert(!record_boot_event(card.alias,16u,1));
+    control[0]=control[1]=0;
+    assert(!dispatch_boot_event(16u));
+    on=0;
+    assert(dispatch_boot_event(FX_BOOT_APP_READY));
+    assert(!record_boot_event(card.alias,FX_BOOT_APP_READY,on));
+    assert(!probes && !opens[0] && !opens[1]);
+    assert(!dispatch_boot_event(16u));
+    on=1;
+    mapped=0;
+    assert(!dispatch_boot_event(16u));
+    mapped=1;
+    control[1]=FX_BOOT_GATE_ABORT;
+    assert(!dispatch_boot_event(16u));
+    control[1]=0;
+    assert(dispatch_boot_event(16u));
+    assert(record_boot_event(card.alias,16u,on));
+    control[0]=STARTED;
+    assert(!dispatch_boot_event(16u));
+    b_at=0; response[1]=17;
+    assert(await_card(&card)==FX_OK && fake_ms==500);
+    assert(open_boot(&card,open_rc,&rounds)==17 && !opens[0] && opens[1]==1);
+    control[0]=READY;
+    assert(!dispatch_boot_event(16u));
+
+    /* A late mount during startup is for the existing worker. */
+    reset();
+    assert(!dispatch_boot_event(FX_BOOT_CARD_MOUNT));
+    assert(control[12]==FX_BOOT_MOUNT_READY && control[14]);
+    control[13]|=1u<<FX_BOOT_APP_READY;
+    control[0]=READY;
+    cancel_pending_load();
+    on=0;
+    assert(!dispatch_boot_event(16u) && control[16]);
+    on=1;
+    assert(dispatch_boot_event(16u));
+    assert(!control[0] && !control[1] && !control[12] && !control[14] && !control[16]);
+    assert(control[13]==(1u<<FX_BOOT_APP_READY));
+    assert(record_boot_event(card.alias,16u,on));
+
+    /* A fresh mount after shutdown must wait for a fresh APP_READY. */
+    control[0]=SKIPPED;
+    cancel_pending_load();
+    assert(dispatch_boot_event(FX_BOOT_CARD_MOUNT));
+    assert(!record_boot_event(card.alias,FX_BOOT_CARD_MOUNT,on));
+    assert(!dispatch_boot_event(16u));
+    assert(dispatch_boot_event(FX_BOOT_APP_READY));
+    assert(record_boot_event(card.alias,FX_BOOT_APP_READY,on));
+
+    /* An idle shutdown invalidates APP_READY even if a later cancel is powered. */
+    reset();
+    control[0]=control[1]=0;
     assert(!record_boot_event(card.alias,FX_BOOT_APP_READY,0));
-    assert(record_boot_event(card.alias,FX_BOOT_CARD_MOUNT,1));
-    assert(record_boot_event(card.alias,16u,1));
+    cancel_pending_load();
+    assert(!dispatch_boot_event(16u));
+    assert(!record_boot_event(card.alias,FX_BOOT_CARD_MOUNT,1));
+    assert(!dispatch_boot_event(16u));
+    assert(!probes && !opens[0] && !opens[1]);
 
     /* A latched mount cannot consume the UI stability window. */
     reset();

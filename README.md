@@ -1,7 +1,7 @@
 # M6GA-Loader
 
 > [!WARNING]
-> **v0.1.6 开发修订版。** 保持 Loader ABI 3 与版本号透传。当前修订尚未真机验收。
+> **v0.1.7 开发版。** 保持 Loader ABI 3 与版本号透传。当前修订尚未真机验收。
 
 Loader 校验完整原厂 C2.01 EG 和 CRC16 后，用去掉末尾两个字节的原厂正文计算交接摘要，恢复 v0.1.1 的 `P_236BBD`。推荐搭配 [Z63RT v0.1.5](https://github.com/Make-Z63-Great-Again/z63-runtime/releases/tag/v0.1.5) 或 `M6GA-Fenestra v0.3.0-alpha.2+` 使用。仅接受 `P_D78E4D` 的旧 Port 需要重新构建，改文件名无效。
 
@@ -22,6 +22,12 @@ Z63-Ultra 的卡载引导器和离线固件工具，当前支持 Nikon Z6III C2.
 - [双卡启动、控制页与 BOOT ABI](docs/card-payload.md)
 - [v0.1.3 改动、兼容性与结论](docs/v0.1.3-notes.md)
 - [C2.01 地址配置](profiles/z63-c201.toml) · [参考产物及验证范围](docs/verification.md)
+
+## v0.1.7 USB 启动
+
+充电期间若先收到 APP_READY，电源恢复后仅收到取消关机事件（16），空闲的 Loader 也能继续启动。关机清除空闲状态下的旧事件，重复通知不会创建第二个任务。启动仍需确认电源、界面与挂载状态。
+
+USB 枚举和 PTP 就绪是两个时间点。Loader 不接管 USB，冷启动首条命令的等待由 USB/IP 主机客户端处理。见[离线验证记录](docs/verification.md#v017-usb-启动与-ptp)。
 
 ## v0.1.6 启动与读取
 
