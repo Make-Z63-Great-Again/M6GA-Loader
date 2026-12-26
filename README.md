@@ -1,7 +1,7 @@
 # M6GA-Loader
 
 > [!WARNING]
-> **v0.1.5 预发布版（Pre-release）。** 在 v0.1.4 基础上新增 ABI 3 向后兼容的 Loader 版本号透传（供 `M6GA-Fenestra v0.3.0-alpha.2+` 在「关于 Fenestra」与启动日志中显示）。
+> **v0.1.6 开发修订版。** 保持 Loader ABI 3 与版本号透传。当前修订尚未真机验收。
 
 Loader 校验完整原厂 C2.01 EG 和 CRC16 后，用去掉末尾两个字节的原厂正文计算交接摘要，恢复 v0.1.1 的 `P_236BBD`。推荐搭配 [Z63RT v0.1.5](https://github.com/Make-Z63-Great-Again/z63-runtime/releases/tag/v0.1.5) 或 `M6GA-Fenestra v0.3.0-alpha.2+` 使用。仅接受 `P_D78E4D` 的旧 Port 需要重新构建，改文件名无效。
 
@@ -22,6 +22,12 @@ Z63-Ultra 的卡载引导器和离线固件工具，当前支持 Nikon Z6III C2.
 - [双卡启动、控制页与 BOOT ABI](docs/card-payload.md)
 - [v0.1.3 改动、兼容性与结论](docs/v0.1.3-notes.md)
 - [C2.01 地址配置](profiles/z63-c201.toml) · [参考产物及验证范围](docs/verification.md)
+
+## v0.1.6 启动与读取
+
+- 挂卡先到时只记录事件，等到原厂 APP_READY 才允许启动读卡任务。挂卡确认期为 150 ms，仅有 APP_READY 和盘状态时保留 500 ms。等待期间收到明确挂卡事件可提前结束确认，接近超时时保留来不及处理的通知。
+- BOOT 每次最多直接读取 64 KiB。遇到短读，最多中转 511 字节即可恢复对齐。Core 接口继续使用独立的 32 KiB 中转缓冲区。
+- 主机打包器按完整文件检查 16 MiB 上限，并拒绝重复或未递增的 PIE 重定位项。
 
 ## v0.1.4 改动
 

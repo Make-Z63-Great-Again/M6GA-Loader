@@ -462,10 +462,8 @@ static FxResult read_boot(BootDiag *d, StageContext *ctx) {
                 if (worker_mount_state(d)!=FX_CARD_MOUNT_READY) break;
                 uint32_t ask=length-loaded,got=0u;
                 if (ask>65536u) ask=65536u;
-                uint8_t *dst=buf+loaded;
-                fx_card_boot_sync_rx(dst,ask);
-                uint32_t read_rc=NATIVE(FX_BOOT_READ,uint32_t (*)(int32_t,void *,uint32_t,uint32_t *))(fd,dst,ask,&got);
-                fx_card_boot_sync_rx(dst,ask);
+                uint32_t read_rc=fx_card_boot_read_chunk(NATIVE(FX_BOOT_READ,Z63NativeCardRead),
+                                                         fd,buf+loaded,ask,&got);
 #ifdef FX_Z63_DIAG
                 d->read_rc=read_rc;
 #endif
@@ -650,7 +648,7 @@ retry_mount: ;
 }
 
 #ifdef FX_Z63_ASYNC_BOOT
-static void start(uint32_t event, int run) {
+static void start(uint32_t event) {
     const uint32_t gate_bits=FX_BOOT_GATE_START_OPEN;
 #else
 static void start(uint32_t gate_bits) {
@@ -672,11 +670,7 @@ static void start(uint32_t gate_bits) {
     atomic_store_explicit(CTRL_W(alias, 28u), FX_BOOT_LOADER_ABI, memory_order_release);
     atomic_store_explicit(CTRL_W(alias, 32u), LOADER_FLAGS, memory_order_release);
 #ifdef FX_Z63_ASYNC_BOOT
-    atomic_fetch_or(CTRL_W(alias,52u),1u<<event);
-    (void)power_word(alias);
-    if (!run) return;
-    if (event==FX_BOOT_CARD_MOUNT)
-        atomic_store(CTRL_W(alias,48u),FX_BOOT_MOUNT_READY);
+    if (!record_boot_event(alias,event,(power_word(alias)&(1u<<25))!=0u)) return;
     if (atomic_load(GATE_R)&FX_BOOT_GATE_ABORT) return;
 #endif
     if (gate_bits) atomic_fetch_or_explicit(CTRL_W(alias, 4u), gate_bits, memory_order_release);
@@ -817,17 +811,16 @@ uint64_t fx_card_boot_dispatch(void *message, uint32_t synchronous) {
             uint32_t pw=power_word(a);
             if ((phase==READY || phase==SKIPPED) &&
                 atomic_load(CTRL_W(a,64u)) && (pw&(1u<<25))) {
-                static const uint8_t reset_offs[]={64u,56u,52u,48u,24u,20u,4u,0u};
+                /* Only an explicit power-down cancellation resumes the same app. */
+                atomic_fetch_and(CTRL_W(a,52u),event==16u ? 1u<<FX_BOOT_APP_READY : 0u);
+                static const uint8_t reset_offs[]={64u,56u,48u,24u,20u,4u,0u};
                 for (unsigned i=0u;i<sizeof(reset_offs);++i)
                     atomic_store(CTRL_W(a,reset_offs[i]),0u);
                 phase=0u;
                 resumed=1;
             } else {
-                if (event==16u) return result;
-                atomic_fetch_or(CTRL_W(a,52u),1u<<event);
-                if (event==FX_BOOT_APP_READY && atomic_load(PHASE_R)>=HANDED_OFF)
-                    atomic_fetch_or(CTRL_W(a,4u),FX_BOOT_GATE_APP_READY);
                 if (phase!=STARTED || event!=FX_BOOT_CARD_MOUNT) return result;
+                atomic_fetch_or(CTRL_W(a,52u),1u<<event);
                 atomic_store(CTRL_W(a,48u),FX_BOOT_MOUNT_READY);
                 atomic_store(CTRL_W(a,56u),1u);
                 phase=atomic_load(PHASE_R);
@@ -835,12 +828,7 @@ uint64_t fx_card_boot_dispatch(void *message, uint32_t synchronous) {
         }
         if (phase || (event!=FX_BOOT_CARD_MOUNT && atomic_load(GATE_R))) return result;
     }
-    if (event==16u) {
-        if (resumed) start(FX_BOOT_APP_READY,1);
-        return result;
-    }
-    int run=event==FX_BOOT_CARD_MOUNT || powered();
-    if (run || event==FX_BOOT_APP_READY) start(event,run);
+    if (event!=16u || resumed) start(event);
     return result;
 #else
     /* Slot-0 mount latch: the stock CardMountComplete event is the documented
