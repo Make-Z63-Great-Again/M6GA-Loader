@@ -16,6 +16,7 @@ KNOWN_MANDATORY_FLAGS = FLAG_PIE
 ADDRESS = 0x401a0000
 CAPACITY = 0x5d000
 PIE_MAX_BYTES = 16 * 1024 * 1024
+FILE_MAX_BYTES = PIE_MAX_BYTES
 
 
 def crc32_raw(data):
@@ -46,18 +47,29 @@ def pack(image, entry_offset, *, flags=0, extra_header=b'', allow_mandatory_flag
     header_bytes = HEADER.size + len(extra_header)
     if header_bytes > HEADER_MAX:
         raise ValueError('FNB3 header exceeds HEADER_MAX (256 bytes)')
+    if header_bytes + len(image) > FILE_MAX_BYTES:
+        raise ValueError('FNB3 file exceeds 16 MiB loader read limit')
     prefix = HEADER_PREFIX.pack(MAGIC, header_bytes, len(image), entry_offset, flags)
     body = extra_header + image
     crc = zlib.crc32(body, zlib.crc32(prefix)) & 0xffffffff
     return prefix + struct.pack('<I', crc) + body
 
 
+def _check_relocations(offsets, file_bytes):
+    previous = -1
+    for off in offsets:
+        if (off % 8) or not previous < off <= file_bytes - 8:
+            raise ValueError(f'PIE relocation offset {off:#x} invalid')
+        previous = off
+
+
 def pack_pie(rx_rw_bytes, rx_bytes, rw_file_bytes, rw_mem_bytes, relocs, entry_offset,
              *, flags=0, trailing_extra=b'', capacity=PIE_MAX_BYTES):
     """Pack a position-independent DDR-loadable FNB3+FPI1 payload."""
+    capacity = min(capacity, PIE_MAX_BYTES)
     if rx_bytes < 4096 or (rx_bytes % 4096) or rx_bytes > capacity:
         raise ValueError('PIE rx_bytes must be non-zero 4 KiB-aligned within capacity')
-    if (rw_file_bytes % 4) or rw_file_bytes > rw_mem_bytes or rw_mem_bytes > capacity - rx_bytes:
+    if (rw_file_bytes % 4) or not 0 <= rw_file_bytes <= rw_mem_bytes <= capacity - rx_bytes:
         raise ValueError('PIE rw_file_bytes / rw_mem_bytes out of bounds')
     total_mem = (rx_bytes + rw_mem_bytes + 4095) & ~4095
     if total_mem > capacity:
@@ -66,14 +78,11 @@ def pack_pie(rx_rw_bytes, rx_bytes, rw_file_bytes, rw_mem_bytes, relocs, entry_o
         raise ValueError('PIE rx_rw_bytes length does not match rx_bytes + rw_file_bytes')
     if not 0 <= entry_offset <= rx_bytes - 4 or (entry_offset % 4):
         raise ValueError('PIE entry_offset out of RX bounds')
-    reloc_bytes = bytearray()
-    for off in relocs:
-        if (off % 8) or not 0 <= off <= len(rx_rw_bytes) - 8:
-            raise ValueError(f'PIE relocation offset {off:#x} invalid')
-        reloc_bytes += struct.pack('<I', off)
+    _check_relocations(relocs, len(rx_rw_bytes))
+    reloc_bytes = struct.pack(f'<{len(relocs)}I', *relocs)
     pie_hdr = PIE_HEADER.pack(PIE_MAGIC, rx_bytes, rw_file_bytes, rw_mem_bytes,
                               len(rx_rw_bytes), len(relocs))
-    flat = bytes(rx_rw_bytes) + bytes(reloc_bytes)
+    flat = bytes(rx_rw_bytes) + reloc_bytes
     return pack(flat, entry_offset, flags=flags | FLAG_PIE,
                 extra_header=pie_hdr + trailing_extra,
                 allow_mandatory_flags=True, capacity=capacity)
@@ -82,6 +91,8 @@ def pack_pie(rx_rw_bytes, rx_bytes, rw_file_bytes, rw_mem_bytes, relocs, entry_o
 def parse_header(raw, *, capacity=CAPACITY):
     if len(raw) < HEADER.size:
         raise ValueError('FNB3 payload truncated before base header')
+    if len(raw) > FILE_MAX_BYTES:
+        raise ValueError('FNB3 file exceeds 16 MiB loader read limit')
     magic, header_bytes, image_bytes, entry_offset, flags, crc = HEADER.unpack_from(raw, 0)
     if magic != MAGIC:
         raise ValueError(f'unsupported card payload magic {magic!r}; expected {MAGIC!r}')
@@ -89,7 +100,7 @@ def parse_header(raw, *, capacity=CAPACITY):
         raise ValueError(f'invalid FNB3 header_bytes={header_bytes}')
     if header_bytes > len(raw) or image_bytes != len(raw) - header_bytes:
         raise ValueError('FNB3 image_bytes does not match file length')
-    eff_cap = max(capacity, PIE_MAX_BYTES) if (flags & FLAG_PIE) else capacity
+    eff_cap = PIE_MAX_BYTES if (flags & FLAG_PIE) else capacity
     if not 4 <= image_bytes <= eff_cap or (entry_offset % 4) or entry_offset > image_bytes - 4:
         raise ValueError('FNB3 image_bytes or entry_offset out of bounds')
     if crc32_file(raw) != crc:
@@ -115,6 +126,8 @@ def parse_header(raw, *, capacity=CAPACITY):
             raise ValueError('PIE total memory or entry_offset out of bounds')
         if reloc_offset != rx_bytes + rw_file_bytes or reloc_offset + reloc_count * 4 != image_bytes:
             raise ValueError('PIE relocation table bounds mismatch')
+        table = struct.iter_unpack('<I', memoryview(image)[reloc_offset:])
+        _check_relocations((off for off, in table), reloc_offset)
         pie = dict(rx_bytes=rx_bytes, rw_file_bytes=rw_file_bytes, rw_mem_bytes=rw_mem_bytes,
                    total_mem_bytes=total_mem, reloc_offset=reloc_offset, reloc_count=reloc_count)
     return dict(

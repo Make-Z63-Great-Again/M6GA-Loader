@@ -16,6 +16,7 @@
 /* CardMountComplete or confirmed native drive status on the worker. */
 #define FX_BOOT_MOUNT_LATCH_ADDRESS  (FX_BOOT_CONTROL_ADDRESS + 48u)
 #define FX_BOOT_OPEN_TRACE_ADDRESS   (FX_BOOT_CONTROL_ADDRESS + 60u)
+#define FX_BOOT_POWER_DIAG_ADDRESS   (FX_BOOT_CONTROL_ADDRESS + 68u)
 enum { FX_BOOT_MOUNT_PENDING = 0u, FX_BOOT_MOUNT_READY = 1u, FX_BOOT_MOUNT_FAILED = 2u };
 #define FX_BOOT_LOADER_ABI           3u
 #define FX_BOOT_DRIVE_MAGIC          UINT32_C(0x46584400)
@@ -50,6 +51,22 @@ void *fx_card_boot_allocate(void *,uint32_t);
 void fx_card_boot_release(void *,void *);
 int32_t fx_card_boot_open(void *,const char *,uint32_t);
 uint32_t fx_card_boot_read_native(void *,int32_t,void *,uint32_t,uint32_t *);
+#if defined(FX_Z63_DIAG) || defined(FX_Z63_ASYNC_BOOT)
+#include "platform/z63_c201/z63_boot_read.h"
+/* Caller guarantees [p, p + ((bytes + 63u) & ~63u)) is valid and 64 B aligned. */
+void fx_card_boot_sync_rx(uint8_t *p,uint32_t bytes);
+
+/* After a short read, bounce only the prefix up to the next aligned block. */
+static inline uint32_t fx_card_boot_read_chunk(Z63NativeCardRead read, int32_t fd,
+        uint8_t *dst, uint32_t bytes, uint32_t *done) {
+    uint32_t gap=(uint32_t)(-(uintptr_t)dst & 511u);
+    if (gap) return fx_card_boot_read_native(0,fd,dst,bytes<gap ? bytes : gap,done);
+    fx_card_boot_sync_rx(dst,bytes);
+    uint32_t rc=read(fd,dst,bytes,done);
+    fx_card_boot_sync_rx(dst,bytes);
+    return rc;
+}
+#endif
 uint32_t fx_card_boot_close(void *,int32_t);
 
 /* Returns nonzero iff FX_BOOT_CONTROL_ADDRESS is currently mapped to DDR
@@ -97,7 +114,10 @@ void fx_card_boot_sync_instructions(void);
  *   +48 : mount latch, +52 : accepted startup event mask
  *   +56 : new mount during BOOT open attempts (Loader private)
  *   +60 : BOOT open trace (Loader private)
- *   +64 : seen_shutdown, set when a non-idle Loader observes SHUTDOWN */
+ *   +64 : seen_shutdown, set when a non-idle Loader observes SHUTDOWN
+ *   +68 : last Sysc power snapshot (Loader private):
+ *         [7:0]=state(+0), [15:8]=powerdown_done(+13), [23:16]=shutdown_req(+24),
+ *         [24]=AT_fault, [25]=powered_ok, [26]=cancel_done(+20) */
 enum {
     FX_BOOT_GATE_AFTER = 1u,
     FX_BOOT_GATE_ATTACHED = 2u,

@@ -30,7 +30,7 @@ def link_loader(out, trampoline, continuation, *, loader, control, timeout=120):
         obj = out/(source.stem+'.o')
         flags = ['-std=c11','-Oz','-flto','-fomit-frame-pointer','-moutline','-Wall','-Wextra','-Werror','-Wconversion','-Wshadow',
                  '-DFX_FREESTANDING=1','-DFX_RAM_TINY=1','-ffreestanding','-fno-builtin','-mgeneral-regs-only',
-                 '-mstrict-align','-fno-stack-protector','-fno-asynchronous-unwind-tables',
+                 '-mstrict-align','-mcmodel=tiny','-fno-stack-protector','-fno-asynchronous-unwind-tables',
                  '-ffunction-sections','-fdata-sections',
                  ] if source.suffix == '.c' else []
         run(cc,'--target=aarch64-none-elf',*flags,'-I',ROOT/'include','-I',out,'-c',source,'-o',obj,timeout=timeout)
@@ -49,7 +49,7 @@ SECTIONS {{
 }}
 ''', encoding='ascii')
     elf, binary = out/'bootstrap.elf', out/'bootstrap.bin'
-    run(ld,'-m','aarch64elf','-T',script,'--no-undefined','--gc-sections',
+    run(ld,'-m','aarch64elf','-T',script,'--no-undefined','--gc-sections','--icf=safe',
         f'--defsym=fx_card_boot_continue={continuation:#x}',*objects,'-o',elf,timeout=timeout)
     run(objcopy,'-O','binary',elf,binary,timeout=timeout)
     [entry] = [int(line.split()[0],16) for line in run(nm,'--defined-only',elf,timeout=timeout).splitlines()
