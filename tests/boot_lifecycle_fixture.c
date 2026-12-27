@@ -20,7 +20,7 @@ static _Atomic uint32_t control[20];
 static uint64_t fake_ms, ui_ready, mount_at, a_at, b_at, cancel_at;
 static int on, mapped;
 static unsigned probes, slow=1;
-static uint64_t b_gone, ui_dip, file_at;
+static uint64_t a_dip, b_gone, ui_dip, file_at;
 static unsigned opens[2], first_missing;
 static int32_t response[2];
 enum { NEVER=1000000 };
@@ -56,7 +56,7 @@ static int stock_ui_present(void) { return fake_ms>=ui_ready && fake_ms!=ui_dip;
 static int drive_ready(char drive) {
     assert(on && fake_ms>=ui_ready && (control[13] & (1u<<FX_BOOT_APP_READY)));
     ++probes;
-    return drive=='A' ? fake_ms>=a_at : fake_ms>=b_at && fake_ms<b_gone;
+    return drive=='A' ? fake_ms>=a_at && fake_ms!=a_dip : fake_ms>=b_at && fake_ms<b_gone;
 }
 int32_t fx_card_boot_open(void *ctx,const char *path,uint32_t mode) {
     FxCardBootDrive *d=ctx;
@@ -94,7 +94,7 @@ static void reset(void) {
     control[1]=FX_BOOT_GATE_START_OPEN;
     card=(FxCardBootDrive){.drive='A',.alias=(uintptr_t)control};
     fake_ms=ui_ready=mount_at=cancel_at=probes=0;
-    a_at=b_at=b_gone=ui_dip=NEVER;
+    a_at=b_at=a_dip=b_gone=ui_dip=NEVER;
     file_at=0;
     first_missing=opens[0]=opens[1]=0;
     response[0]=response[1]=(int32_t)FX_BOOT_MISSING_ERROR;
@@ -243,9 +243,12 @@ int main(void) {
     assert(await_card(&card)==FX_OK && fake_ms==2100);
     assert(!control[5]);
 
-    /* UI dip resets both the 150 ms CARD_MOUNT window and the 500 ms APP_READY window. */
+    /* Losing the UI resets every confirmation window. */
     reset();
     mount_at=100; a_at=0; ui_ready=1000; ui_dip=1080;
+    assert(await_card(&card)==FX_OK && fake_ms==1190);
+    reset();
+    mount_at=100; b_at=0; ui_ready=1000; ui_dip=1080;
     assert(await_card(&card)==FX_OK && fake_ms==1240);
     reset();
     control[13]=1u<<FX_BOOT_APP_READY; a_at=0; ui_ready=1000; ui_dip=1080;
@@ -254,20 +257,29 @@ int main(void) {
     /* Late UI still gets full confirm inside the 10 s MOUNT_MS budget. */
     reset();
     mount_at=100; a_at=0; ui_ready=9400;
-    assert(await_card(&card)==FX_OK && fake_ms==9550);
+    assert(await_card(&card)==FX_OK && fake_ms==9500);
 
     /* UI after 9980 ms times out at 10 s without opening any drive. */
     reset();
     mount_at=100; a_at=0; ui_ready=9980;
     assert(await_card(&card)==FX_EMPTY && !opens[0] && !opens[1] && fake_ms==10000);
 
-    /* CARD_MOUNT (event 25) at 1500 ms uses the 150 ms fast confirm window. */
+    /* Only a continuously ready A can shorten the event-25 window to 100 ms. */
     reset();
     mount_at=1500;
-    assert(await_card(&card)==FX_OK && fake_ms==1650 && !probes);
+    assert(await_card(&card)==FX_OK && fake_ms==1650);
     reset();
     mount_at=1500; a_at=1400;
+    assert(await_card(&card)==FX_OK && fake_ms==1600);
+    reset();
+    mount_at=1500; a_at=1530;
+    assert(await_card(&card)==FX_OK && fake_ms==1630);
+    reset();
+    mount_at=1500; a_at=1400; a_dip=1590;
     assert(await_card(&card)==FX_OK && fake_ms==1650);
+    reset();
+    mount_at=1500; a_at=1400; cancel_at=1600;
+    assert(await_card(&card)==FX_INTERRUPTED && !opens[0] && !opens[1]);
     reset();
     mount_at=1500; b_at=1400;
     assert(await_card(&card)==FX_OK && fake_ms==1650);
@@ -295,7 +307,7 @@ int main(void) {
     /* A late real mount can shorten, but never extend, an active confirmation. */
     reset();
     control[13]=1u<<FX_BOOT_APP_READY; a_at=0; mount_at=100;
-    assert(await_card(&card)==FX_OK && fake_ms==250);
+    assert(await_card(&card)==FX_OK && fake_ms==200);
     reset();
     control[13]=1u<<FX_BOOT_APP_READY; a_at=0; mount_at=450;
     assert(await_card(&card)==FX_OK && fake_ms==500);
@@ -418,7 +430,7 @@ int main(void) {
     /* Empty card polls until MOUNT_MS (10000 ms), returns -1, leaves stage clear. */
     reset();
     mount_at=100; a_at=0;
-    assert(await_card(&card)==FX_OK && fake_ms==250);
+    assert(await_card(&card)==FX_OK && fake_ms==200);
     assert(open_boot(&card,open_rc,&rounds)<0 && fake_ms>=10000 && !control[5]);
     assert(opens[0]==rounds && opens[1]==rounds && open_rc[0]==(int32_t)FX_BOOT_MISSING_ERROR);
 
@@ -431,7 +443,7 @@ int main(void) {
 
     /* Shutdown cancellation during open_boot aborts immediately. */
     reset();
-    mount_at=100; a_at=0; response[0]=-1; cancel_at=280;
+    mount_at=100; a_at=0; response[0]=-1; cancel_at=230;
     assert(await_card(&card)==FX_OK && open_boot(&card,open_rc,&rounds)<0 && opens[0]==1);
     assert(control[1]&FX_BOOT_GATE_ABORT);
     return 0;

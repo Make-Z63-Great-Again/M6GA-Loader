@@ -33,7 +33,18 @@ void *fx_memset(void *destination, int value, size_t bytes) {
 void *fx_memcpy(void *destination, const void *source, size_t bytes) {
     uint8_t *p = destination;
     const uint8_t *q = source;
-#ifdef FX_RAM_WORDS
+#if defined(FX_RAM_TINY) && (defined(__GNUC__) || defined(__clang__))
+    /* The small Loader copies aligned BOOT and Core buffers in RAM. */
+    typedef uint64_t Word __attribute__((__may_alias__));
+    if (!(((uintptr_t)p | (uintptr_t)q) & 7u)) {
+        while (bytes>=sizeof(Word)) {
+            *(Word *)p=*(const Word *)q;
+            p+=sizeof(Word);
+            q+=sizeof(Word);
+            bytes-=sizeof(Word);
+        }
+    }
+#elif defined(FX_RAM_WORDS)
     if (bytes >= 16u) {
         uintptr_t diff = ((uintptr_t)p ^ (uintptr_t)q);
         if ((diff & 7u) == 0u) {
