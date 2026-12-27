@@ -27,6 +27,8 @@ class Pipeline(unittest.TestCase):
 
     def test_profile(self):
         cfg = api.profile(self.cfg)
+        self.assertEqual(tuple(cfg['native'][k] for k in ('OPEN', 'READ', 'CLOSE')),
+                         (0x402e61e0, 0x402e63b0, 0x402e6240))
         self.assertEqual(api.windows(cfg), (0x9d000, 0x9f000, 0xc06ef0))
         self.assertEqual(api.branch(cfg['dispatch'], cfg['loader']).hex(), '4458d217')
         with self.assertRaises(ValueError):

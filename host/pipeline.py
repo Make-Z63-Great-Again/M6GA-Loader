@@ -16,7 +16,7 @@ def encoded(obj):
 
 # New profiles must also pass the layout and ABI checks below.
 REVIEWED_PROFILES = {
-    ('Z6III', 0x20001): 'b685ccde4605cc5255ab824a52600477e523cd5c983601fc80b4b16c7cfd4ab7',
+    ('Z6III', 0x20001): 'a25f5fa2f130649cc2372b9b6b22076dce220071add5f59897657f2f21cdf3a2',
 }
 
 
