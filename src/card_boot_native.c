@@ -130,7 +130,8 @@ uint32_t fx_card_boot_read_native(void *unused,int32_t fd,void *buffer,uint32_t 
 #if defined(FX_Z63_DIAG) || defined(FX_Z63_ASYNC_BOOT)
     if (!actual || !buffer || fd<0 || !bytes || bytes>65536u) return 0x80000001u;
 #ifdef FX_Z63_ASYNC_BOOT
-    _Alignas(512) uint8_t rx[32768];
+    /* One Core request per filesystem lock on the 128 KiB boot worker. */
+    _Alignas(512) uint8_t rx[65536];
 #else
     _Alignas(512) uint8_t rx[16384];
 #endif
