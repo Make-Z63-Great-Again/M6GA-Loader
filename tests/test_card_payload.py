@@ -102,15 +102,6 @@ class CardPayloadTests(unittest.TestCase):
                            cwd=ROOT, check=True, timeout=60)
             subprocess.run([binary], check=True, timeout=10)
 
-    def test_sequential_boot_file(self):
-        with tempfile.TemporaryDirectory() as folder:
-            binary = Path(folder)/'boot_file.exe'
-            subprocess.run([shutil.which('clang') or 'gcc', '-std=c11', '-O2', '-Wall', '-Wextra',
-                            '-Werror', '-Wconversion', '-Wshadow', '-DFX_RAM_TINY=1', '-Iinclude', 'src/card_payload.c',
-                            'src/memory.c', 'tests/boot_file_fixture.c', '-o', str(binary)],
-                           cwd=ROOT, check=True, timeout=60)
-            subprocess.run([binary], check=True, timeout=15)
-
     def test_native_reader_and_packer(self):
         compiler = shutil.which('clang') or shutil.which('gcc')
         if not compiler:

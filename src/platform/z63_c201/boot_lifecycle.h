@@ -4,7 +4,7 @@
 /* Internal to card_boot_entry.c. Host tests supply the same control-page
  * interface and simulate monotonic time, card events and power changes. */
 
-enum { POWER_DOWN_CANCEL = 16u, POWER_OK = 1u<<25, MOUNT_CONFIRM_A_MS = 100u };
+enum { POWER_DOWN_CANCEL = 16u, POWER_OK = 1u<<25 };
 
 static void latch_mount(uintptr_t alias) {
     atomic_fetch_or(CTRL_W(alias,52u),1u<<FX_BOOT_CARD_MOUNT);
@@ -88,11 +88,13 @@ static FxCardMountState worker_mount_state(void *context) {
            latch==FX_BOOT_MOUNT_PENDING ? FX_CARD_MOUNT_PENDING : FX_CARD_MOUNT_FAILED;
 }
 
-/* Start the shorter 100 ms window only while both CARD_MOUNT and the
- * preferred volume agree. Keep the SD and status-only deadlines intact. */
+/* Wait for power, the stock UI and a mounted card, timed by the system counter
+ * because the delay service counts timer interrupts. Use the 150 ms confirm
+ * window after an explicit CARD_MOUNT (event 25); keep the conservative 500 ms
+ * window when only APP_READY + drive status latched readiness. */
 static FxResult await_card(FxCardBootDrive *card) {
     uintptr_t a=card->alias;
-    uint64_t slow_deadline=UINT64_MAX, a_deadline=UINT64_MAX;
+    uint64_t slow_deadline=UINT64_MAX;
     for (;;) {
         FxCardMountState state=worker_mount_state(card);
         if (state==FX_CARD_MOUNT_FAILED) return FX_INTERRUPTED;
@@ -108,17 +110,15 @@ static FxResult await_card(FxCardBootDrive *card) {
                 state=FX_CARD_MOUNT_READY;
             }
             if (state==FX_CARD_MOUNT_READY) {
-                int mounted=(events & (1u<<FX_BOOT_CARD_MOUNT))!=0;
-                uint32_t confirm_ms=mounted ? MOUNT_CONFIRM_FAST_MS : MOUNT_CONFIRM_MS;
+                uint32_t confirm_ms=(events & (1u<<FX_BOOT_CARD_MOUNT))
+                    ? MOUNT_CONFIRM_FAST_MS : MOUNT_CONFIRM_MS;
                 if (now+confirm_ms<slow_deadline) slow_deadline=now+confirm_ms;
-                if (!mounted || !drive_ready('A')) a_deadline=UINT64_MAX;
-                else if (now+MOUNT_CONFIRM_A_MS<a_deadline) a_deadline=now+MOUNT_CONFIRM_A_MS;
-                if (now>=slow_deadline || now>=a_deadline) break;
+                if (now>=slow_deadline) break;
             } else {
-                slow_deadline=a_deadline=UINT64_MAX;
+                slow_deadline=UINT64_MAX;
             }
         } else {
-            slow_deadline=a_deadline=UINT64_MAX;
+            slow_deadline=UINT64_MAX;
         }
         /* No payload has been touched. A subsequent mount can start afresh. */
         if (now-card->began>=MOUNT_MS) return FX_EMPTY;

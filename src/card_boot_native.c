@@ -134,18 +134,19 @@ uint32_t fx_card_boot_read_native(void *unused,int32_t fd,void *buffer,uint32_t 
 #else
     _Alignas(512) uint8_t rx[16384];
 #endif
-    uint32_t total=0, r=0;
-    while (total<bytes) {
-        uint32_t ask=bytes-total, got;
+    *actual=0;
+    while (*actual<bytes) {
+        uint32_t ask=bytes-*actual, got=0;
         if (ask>sizeof(rx)) ask=sizeof(rx);
-        r=fx_card_boot_read_aligned(read,fd,rx,ask,&got);
-        if (r) break;
-        if (got>ask) { r=FX_BOUNDS; break; }
-        memcpy((uint8_t *)buffer+total,rx,got);
-        total+=got;
+        fx_card_boot_sync_rx(rx,ask);
+        uint32_t rc=read(fd,rx,ask,&got);
+        fx_card_boot_sync_rx(rx,ask);
+        if (rc || got>ask) return rc ? rc : FX_BOUNDS;
+        memcpy((uint8_t *)buffer+*actual,rx,got);
+        *actual+=got;
         if (got<ask) break;
     }
-    *actual=total;
+    const uint32_t r=0;
 #else
     const uint32_t r=z63_boot_read(&read,fd,buffer,bytes,actual);
 #endif

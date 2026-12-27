@@ -56,22 +56,15 @@ uint32_t fx_card_boot_read_native(void *,int32_t,void *,uint32_t,uint32_t *);
 /* Caller guarantees [p, p + ((bytes + 63u) & ~63u)) is valid and 64 B aligned. */
 void fx_card_boot_sync_rx(uint8_t *p,uint32_t bytes);
 
-static inline uint32_t fx_card_boot_read_aligned(Z63NativeCardRead read, int32_t fd,
-        uint8_t *dst, uint32_t bytes, uint32_t *done) {
-    /* A successful read must report its count, including an explicit zero at EOF. */
-    *done=UINT32_MAX;
-    fx_card_boot_sync_rx(dst,bytes);
-    uint32_t rc=read(fd,dst,bytes,done);
-    fx_card_boot_sync_rx(dst,bytes);
-    return rc;
-}
-
 /* After a short read, bounce only the prefix up to the next aligned block. */
 static inline uint32_t fx_card_boot_read_chunk(Z63NativeCardRead read, int32_t fd,
         uint8_t *dst, uint32_t bytes, uint32_t *done) {
     uint32_t gap=(uint32_t)(-(uintptr_t)dst & 511u);
     if (gap) return fx_card_boot_read_native(0,fd,dst,bytes<gap ? bytes : gap,done);
-    return fx_card_boot_read_aligned(read,fd,dst,bytes,done);
+    fx_card_boot_sync_rx(dst,bytes);
+    uint32_t rc=read(fd,dst,bytes,done);
+    fx_card_boot_sync_rx(dst,bytes);
+    return rc;
 }
 #endif
 uint32_t fx_card_boot_close(void *,int32_t);
