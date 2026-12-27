@@ -15,7 +15,10 @@ _Static_assert(FX_CARD_PAYLOAD_ABI == FX_BOOT_PAYLOAD_ABI_VER, "payload ABI cons
 #define LOADER_FLAGS (\
                       FX_CARD_BOOT_FLAG_FNB3_EXT_HDR | FX_CARD_BOOT_FLAG_CONTROL_VER | \
                       FX_CARD_BOOT_FLAG_PIE_DDR | FX_CARD_BOOT_FLAG_MULTI_ROOT | \
-                      FX_CARD_BOOT_FLAG_PROGRESS_LEASE)
+                      FX_CARD_BOOT_FLAG_PROGRESS_LEASE | FX_CARD_BOOT_FLAG_LOADER_VERSION)
+#ifndef FX_BOOT_LOADER_VERSION
+#define FX_BOOT_LOADER_VERSION FX_LOADER_VERSION_PACK(0u, 1u, 7u, 0u)
+#endif
 #ifndef FX_BOOT_DDR_MIN
 #define FX_BOOT_DDR_MIN UINT64_C(0xa00000000)
 #endif
@@ -59,7 +62,8 @@ enum {
     MOUNT_MS = 10000u,
 #ifdef FX_Z63_ASYNC_BOOT
     MOUNT_CONFIRM_MS = 500u,
-    MOUNT_POLL_MS = 20u,
+    MOUNT_CONFIRM_FAST_MS = 150u,
+    MOUNT_POLL_MS = 10u,
 #else
     MOUNT_CONFIRM_MS = 100u,
 #endif
@@ -114,7 +118,7 @@ static FxResult copy_at(uint32_t offset, const void *data, uint32_t bytes) {
     return memcmp((const void *)destination, data, bytes) ? FX_INTEGRITY : FX_OK;
 }
 
-#if defined(FX_Z63_DIAG) || defined(FX_Z63_ASYNC_BOOT)
+#if defined(FX_Z63_DIAG)
 /* Diagnostic fields are worker-owned, except the dispatcher's event mask. */
 typedef struct {
     FxCardBootDrive card;
@@ -124,6 +128,10 @@ typedef struct {
     uint32_t header[7], computed, reloc_error[2];
 } BootDiag;
 _Static_assert(sizeof(BootDiag)-offsetof(BootDiag,magic)==104u,"FBL3 wire bytes");
+#elif defined(FX_Z63_ASYNC_BOOT)
+typedef struct {
+    FxCardBootDrive card;
+} BootDiag;
 #endif
 
 typedef struct {
@@ -131,8 +139,11 @@ typedef struct {
     BootDiag *log;
 #endif
     FxCardPayloadHeader header;
-    FxCardPieHeader pie;
-    uint8_t extra[FX_CARD_PAYLOAD_HEADER_MAX - FX_CARD_PAYLOAD_HEADER_BYTES];
+    /* For a validated PIE the extension begins with its FPI1 header. */
+    union {
+        FxCardPieHeader pie;
+        uint8_t extra[FX_CARD_PAYLOAD_HEADER_MAX - FX_CARD_PAYLOAD_HEADER_BYTES];
+    };
     uint32_t extra_bytes;
     uintptr_t image_base;
     uint32_t image_rx_bytes, image_mem_bytes;
@@ -174,7 +185,6 @@ static FxResult stage(void *context, const void *data, uint32_t bytes) {
 
     const uint8_t *payload = (const uint8_t *)data + ctx->header.header_bytes;
     if ((ctx->header.flags & FX_CARD_PAYLOAD_FLAG_PIE) != 0u) {
-        memcpy(&ctx->pie, (const uint8_t *)data + FX_CARD_PAYLOAD_HEADER_BYTES, sizeof(ctx->pie));
         uint32_t total_mem = (ctx->pie.rx_bytes + ctx->pie.rw_mem_bytes + FX_BOOT_PAGE - 1u) & ~(FX_BOOT_PAGE - 1u);
         uint32_t file_data = ctx->pie.rx_bytes + ctx->pie.rw_file_bytes;
 #ifdef FX_Z63_DIAG
@@ -256,14 +266,24 @@ static void request_abort(uintptr_t alias, int force_after_commit) {
 }
 
 #else
-/* Never pre-arm on an unpowered APP_READY (including charging wake). */
-static int powered(void) {
+/* Never pre-arm on an unpowered APP_READY (including charging wake).
+ * Optionally record the raw Sysc power-state snapshot at alias+68. */
+static uint32_t power_word(uintptr_t alias) {
     const uintptr_t state=UINT64_C(0xa035cef28);
-    return !(fx_card_boot_translation(state,0u)&1u) &&
-        *(volatile const uint32_t *)state==1u &&
-        !*(volatile const uint32_t *)(state+24u) &&
-        !*(volatile const uint8_t *)(state+13u);
+    uint32_t word=1u<<24;
+    if (!(fx_card_boot_translation(state,0u)&1u)) {
+        uint32_t s=*(volatile const uint32_t *)state;
+        uint32_t d=*(volatile const uint8_t *)(state+13u);
+        uint32_t r=*(volatile const uint32_t *)(state+24u);
+        uint32_t c=*(volatile const uint8_t *)(state+20u);
+        uint32_t ok=(s==1u && !r && !d) ? 1u : 0u;
+        word=(s&0xffu)|(d<<8)|((r&0xffu)<<16)|(ok<<25)|((c?1u:0u)<<26);
+    }
+    if (alias) atomic_store_explicit(CTRL_W(alias,68u),word,memory_order_release);
+    return word;
 }
+
+#define powered() ((power_word(0u)&(1u<<25))!=0u)
 
 /* Native drive status: a name lookup and one state byte, no service call.
  * Never open a file merely because the UI appeared. */
@@ -393,8 +413,10 @@ static int32_t open_payload(void *context, const char *path, uint32_t mode) {
 #endif
 
 #if defined(FX_Z63_DIAG) || defined(FX_Z63_ASYNC_BOOT)
-/* Boot-only exact-size reader. The Core keeps its original IO ABI. */
-static FxResult read_boot(BootDiag *d, StageContext *ctx) {
+#include "platform/z63_c201/boot_file.h"
+
+/* Only BOOT uses this reader. Core retains its original IO ABI. */
+static __attribute__((noinline)) FxResult read_boot(BootDiag *d, StageContext *ctx) {
 #ifdef FX_Z63_ASYNC_BOOT
     FxResult readiness=await_card(&d->card);
     if (readiness!=FX_OK) return readiness;
@@ -406,59 +428,28 @@ static FxResult read_boot(BootDiag *d, StageContext *ctx) {
     }
 #endif
 #ifdef FX_Z63_ASYNC_BOOT
+#ifdef FX_Z63_DIAG
     int32_t fd=open_boot(&d->card,d->open_rc,&d->rounds);
+#else
+    int32_t fd=open_boot(&d->card,0,0);
+#endif
     if (fd<0) return FX_EMPTY;
 #else
     int32_t fd=open_payload(d,FX_BOOT_PAYLOAD_PATH,FX_TEXT_READ);
     if (fd<0) return FX_IO;
 #endif
-    uint32_t pos=UINT32_MAX;
-    typedef int32_t (*Seek)(int32_t,int32_t,uint32_t,uint32_t *);
-    Seek seek=NATIVE(FX_BOOT_SEEK,Seek);
-    d->step=1;
-    /* This ABI reports the position through the out parameter. */
-    seek(fd,0,2,&d->length);
-    if (worker_mount_state(d)==FX_CARD_MOUNT_READY)
-        seek(fd,0,0,&pos);
-    FxResult rc=FX_IO;
-    uint8_t *buf=0;
-    if (!pos && d->length>=28 && d->length<=FX_CARD_READ_MAX) {
-        d->step=2;
-        buf=fx_card_boot_allocate(0,d->length);
-        rc=FX_BUDGET;
-        if (buf) {
-            d->step=3;
-            while (d->loaded<d->length) {
-                rc=FX_INTERRUPTED;
-                if (worker_mount_state(d)!=FX_CARD_MOUNT_READY) break;
-                uint32_t ask=d->length-d->loaded,got;
-                if (ask>65536u) ask=65536u;
-                d->read_rc=fx_card_boot_read_native(d,fd,buf+d->loaded,ask,&got);
-                d->loaded+=got;
-                rc=FX_IO;
-                if (d->read_rc || got!=ask) break;
-                if (worker_mount_state(d)!=FX_CARD_MOUNT_READY) { rc=FX_INTERRUPTED; break; }
-                bump_progress(d);
-                rc=FX_OK;
-            }
-        }
-    }
-    if (fx_card_boot_close(0,fd)) rc=FX_CLOSE;
-    if (rc==FX_OK && worker_mount_state(d)!=FX_CARD_MOUNT_READY) rc=FX_INTERRUPTED;
-    if (rc==FX_OK) {
-        d->step=4u;
-        rc=stage(ctx,buf,d->loaded);
-    }
-    if (buf) fx_card_boot_release(0,buf);
-    return rc;
+    return read_boot_file(d,ctx,fd,NATIVE(FX_BOOT_READ,Z63NativeCardRead));
 }
 #endif
 
 static void worker(void *unused) {
     (void)unused;
     const uintptr_t alias = fx_card_boot_active_alias();
-#if defined(FX_Z63_DIAG) || defined(FX_Z63_ASYNC_BOOT)
+#if defined(FX_Z63_DIAG)
     BootDiag diag={.card={.drive=FX_BOOT_DRIVE,.alias=alias},.open_rc={-1,-1}};
+#define drive_ctx diag.card
+#elif defined(FX_Z63_ASYNC_BOOT)
+    BootDiag diag={.card={.drive=FX_BOOT_DRIVE,.alias=alias}};
 #define drive_ctx diag.card
 #else
     FxCardBootDrive drive_ctx = {(char)FX_BOOT_DRIVE, alias};
@@ -478,17 +469,20 @@ static void worker(void *unused) {
     };
 #ifdef FX_BOOT_Z63
 #ifdef FX_Z63_ASYNC_BOOT
-retry_mount:
+retry_mount: ;
+#ifdef FX_Z63_DIAG
     diag.rounds=0u;
     diag.step=0u;
     diag.open_rc[0]=diag.open_rc[1]=-1;
     diag.length=diag.loaded=diag.read_rc=0u;
+#endif
 #else
     io.files.open = open_payload;
 #endif
 #endif
+    /* stage fills the header, used extension and image bounds on success.
+     * Failed reads never reach the handoff. */
     StageContext staged;
-    memset(&staged, 0, sizeof(staged));
 #ifndef FX_BOOT_Z63
     atomic_store_explicit(CTRL_W(alias, 20u), FX_BOOT_STAGE_LOADER_READ, memory_order_release);
 #endif
@@ -506,21 +500,16 @@ retry_mount:
         FX_CARD_READ_MAX, MOUNT_MS, LOAD_MS, stage, &staged);
 #endif
 #ifdef FX_BOOT_Z63
+#ifndef FX_Z63_ASYNC_BOOT
     io.files.open = fx_card_boot_open; /* Core and Port stay on this drive. */
+#endif
 #ifdef FX_Z63_ASYNC_BOOT
     /* Nothing has been read yet. Yield to a later mount without leaving
      * a spinning task. Pair with the dispatcher's store then phase recheck. */
     uint32_t open_gate=FX_BOOT_GATE_START_OPEN;
     if (result==FX_EMPTY && atomic_compare_exchange_strong(CTRL_W(alias,4u),&open_gate,0u)) {
-        /* Leave the gate clear so that any later boot event can start again. */
-        atomic_store(CTRL_W(alias,48u),0u);
-        atomic_store(CTRL_W(alias,0u),0u);
-        if (!atomic_load(CTRL_W(alias,56u))) return;
-        uint32_t idle=0;
-        if (!atomic_compare_exchange_strong(CTRL_W(alias,0u),&idle,STARTED)) return;
-        atomic_fetch_or(CTRL_W(alias,4u),FX_BOOT_GATE_START_OPEN);
-        atomic_store(CTRL_W(alias,48u),FX_BOOT_MOUNT_READY);
-        goto retry_mount;
+        if (retry_late_mount(alias)) goto retry_mount;
+        return;
     }
     uint32_t gate=atomic_load(GATE_R);
     if (gate&FX_BOOT_GATE_ABORT) result=(gate&FX_BOOT_GATE_BARRIER_EXPIRED)?FX_TIMEOUT:FX_INTERRUPTED;
@@ -575,7 +564,7 @@ retry_mount:
         .payload_flags = staged.header.flags,
         .header_extra = staged.extra_bytes ? staged.extra : 0,
         .header_extra_bytes = staged.extra_bytes,
-        .reserved = 0u,
+        .reserved = FX_BOOT_LOADER_VERSION,
         .image_base = staged.image_base,
         .image_rx_bytes = staged.image_rx_bytes,
         .image_mem_bytes = staged.image_mem_bytes,
@@ -602,7 +591,7 @@ retry_mount:
 }
 
 #ifdef FX_Z63_ASYNC_BOOT
-static void start(uint32_t event, int run) {
+static void start(uint32_t event) {
     const uint32_t gate_bits=FX_BOOT_GATE_START_OPEN;
 #else
 static void start(uint32_t gate_bits) {
@@ -624,10 +613,7 @@ static void start(uint32_t gate_bits) {
     atomic_store_explicit(CTRL_W(alias, 28u), FX_BOOT_LOADER_ABI, memory_order_release);
     atomic_store_explicit(CTRL_W(alias, 32u), LOADER_FLAGS, memory_order_release);
 #ifdef FX_Z63_ASYNC_BOOT
-    atomic_fetch_or(CTRL_W(alias,52u),1u<<event);
-    if (!run) return;
-    if (event==FX_BOOT_CARD_MOUNT)
-        atomic_store(CTRL_W(alias,48u),FX_BOOT_MOUNT_READY);
+    if (!record_boot_event(alias,event)) return;
     if (atomic_load(GATE_R)&FX_BOOT_GATE_ABORT) return;
 #endif
     if (gate_bits) atomic_fetch_or_explicit(CTRL_W(alias, 4u), gate_bits, memory_order_release);
@@ -758,44 +744,7 @@ uint64_t fx_card_boot_dispatch(void *message, uint32_t synchronous) {
 #ifdef FX_Z63_ASYNC_BOOT
     if (event == FX_BOOT_SHUTDOWN) cancel_pending_load();
     uint64_t result=fx_card_boot_original(message,synchronous);
-    if (event!=FX_BOOT_CARD_MOUNT && event!=FX_BOOT_APP_READY && event!=16u) return result;
-    int resumed=0;
-    if (fx_card_boot_control_ready()) {
-        uint32_t phase=atomic_load(PHASE_R);
-        if (phase) {
-            uintptr_t a=fx_card_boot_active_alias();
-            if (!fx_card_boot_alias_matches(a)) return result;
-            if ((phase==READY || phase==SKIPPED) &&
-                atomic_load(CTRL_W(a,64u)) && powered()) {
-                atomic_store(CTRL_W(a,64u),0u);
-                atomic_store(CTRL_W(a,56u),0u);
-                atomic_store(CTRL_W(a,52u),0u);
-                atomic_store(CTRL_W(a,48u),0u);
-                atomic_store(CTRL_W(a,24u),0u);
-                atomic_store(CTRL_W(a,20u),0u);
-                atomic_store(CTRL_W(a,4u),0u);
-                atomic_store(CTRL_W(a,0u),0u);
-                phase=0u;
-                resumed=1;
-            } else {
-                if (event==16u) return result;
-                atomic_fetch_or(CTRL_W(a,52u),1u<<event);
-                if (event==FX_BOOT_APP_READY && atomic_load(PHASE_R)>=HANDED_OFF)
-                    atomic_fetch_or(CTRL_W(a,4u),FX_BOOT_GATE_APP_READY);
-                if (phase!=STARTED || event!=FX_BOOT_CARD_MOUNT) return result;
-                atomic_store(CTRL_W(a,48u),FX_BOOT_MOUNT_READY);
-                atomic_store(CTRL_W(a,56u),1u);
-                phase=atomic_load(PHASE_R);
-            }
-        }
-        if (phase || (event!=FX_BOOT_CARD_MOUNT && atomic_load(GATE_R))) return result;
-    }
-    if (event==16u) {
-        if (resumed) start(FX_BOOT_APP_READY,1);
-        return result;
-    }
-    int run=event==FX_BOOT_CARD_MOUNT || powered();
-    if (run || event==FX_BOOT_APP_READY) start(event,run);
+    if (dispatch_boot_event(event)) start(event);
     return result;
 #else
     /* Slot-0 mount latch: the stock CardMountComplete event is the documented

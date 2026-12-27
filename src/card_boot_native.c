@@ -70,16 +70,19 @@ uint64_t fx_card_boot_clock_ms(void *unused) {
     return (ticks/frequency)*1000u+((ticks%frequency)*1000u)/frequency;
 }
 
+__attribute__((noinline))
 FxResult fx_card_boot_wait_ms(void *unused,uint32_t ticks) {
     (void)unused;
     return NATIVE(FX_BOOT_DELAY,int32_t (*)(uint32_t))(ticks)?FX_IO:FX_OK;
 }
 
+__attribute__((noinline))
 void *fx_card_boot_allocate(void *unused,uint32_t bytes) {
     (void)unused;
     return NATIVE(FX_BOOT_ALLOCATE,void *(*)(uint32_t,uint32_t))(bytes,0u);
 }
 
+__attribute__((noinline))
 void fx_card_boot_release(void *unused,void *memory) {
     (void)unused;
     NATIVE(FX_BOOT_FREE,void (*)(void *))(memory);
@@ -111,7 +114,7 @@ int32_t fx_card_boot_open(void *context,const char *path,uint32_t mode) {
 #if defined(FX_Z63_DIAG) || defined(FX_Z63_ASYNC_BOOT)
 /* Dedicated whole cache lines, shared by neither the caller nor the allocator.
  * C2.01 Z63RT card_receive uses this same cache maintenance on both sides. */
-static void sync_card_rx(uint8_t *p, uint32_t bytes) {
+void fx_card_boot_sync_rx(uint8_t *p, uint32_t bytes) {
     const uint32_t span=(bytes+63u)&~63u;
     __asm__ volatile("dsb sy" ::: "memory");
     for (uint32_t off=0; off<span; off+=64)
@@ -126,20 +129,23 @@ uint32_t fx_card_boot_read_native(void *unused,int32_t fd,void *buffer,uint32_t 
     Z63NativeCardRead read=NATIVE(FX_BOOT_READ,Z63NativeCardRead);
 #if defined(FX_Z63_DIAG) || defined(FX_Z63_ASYNC_BOOT)
     if (!actual || !buffer || fd<0 || !bytes || bytes>65536u) return 0x80000001u;
+#ifdef FX_Z63_ASYNC_BOOT
+    _Alignas(512) uint8_t rx[32768];
+#else
     _Alignas(512) uint8_t rx[16384];
-    *actual=0;
-    while (*actual<bytes) {
-        uint32_t ask=bytes-*actual, got=0;
+#endif
+    uint32_t total=0, r=0;
+    while (total<bytes) {
+        uint32_t ask=bytes-total, got;
         if (ask>sizeof(rx)) ask=sizeof(rx);
-        sync_card_rx(rx,ask);
-        uint32_t rc=read(fd,rx,ask,&got);
-        sync_card_rx(rx,ask);
-        if (rc || got>ask) return rc ? rc : FX_BOUNDS;
-        memcpy((uint8_t *)buffer+*actual,rx,got);
-        *actual+=got;
+        r=fx_card_boot_read_aligned(read,fd,rx,ask,&got);
+        if (r) break;
+        if (got>ask) { r=FX_BOUNDS; break; }
+        memcpy((uint8_t *)buffer+total,rx,got);
+        total+=got;
         if (got<ask) break;
     }
-    const uint32_t r=0;
+    *actual=total;
 #else
     const uint32_t r=z63_boot_read(&read,fd,buffer,bytes,actual);
 #endif
@@ -155,6 +161,7 @@ uint32_t fx_card_boot_read_native(void *unused,int32_t fd,void *buffer,uint32_t 
     return r;
 }
 
+__attribute__((noinline))
 uint32_t fx_card_boot_close(void *unused,int32_t fd) {
     (void)unused;
     return NATIVE(FX_BOOT_CLOSE,uint32_t (*)(int32_t))(fd);

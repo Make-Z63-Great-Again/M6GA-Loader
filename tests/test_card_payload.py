@@ -10,7 +10,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT/'host'))
-from card_payload import ADDRESS, CAPACITY, HEADER, HEADER_MAX, HEADER_PREFIX, crc32_file, pack, parse_header
+from card_payload import (ADDRESS, CAPACITY, FILE_MAX_BYTES, HEADER, HEADER_MAX, HEADER_PREFIX,
+                          PIE_HEADER, crc32_file, pack, pack_pie, parse_header)
 
 
 class CardPayloadTests(unittest.TestCase):
@@ -69,6 +70,29 @@ class CardPayloadTests(unittest.TestCase):
         self.assertIn(f'FX_CARD_PAYLOAD_HEADER_BYTES {HEADER.size}u',header)
         self.assertIn(f'FX_CARD_PAYLOAD_HEADER_MAX {HEADER_MAX}u',header)
 
+    def test_pie_file_limit_includes_headers_and_relocations(self):
+        size = FILE_MAX_BYTES - HEADER.size - PIE_HEADER.size
+        image = bytes(size)
+        raw = pack_pie(image,4096,size-4096,size-4096,[],0)
+        self.assertEqual(len(raw), FILE_MAX_BYTES)
+        self.assertEqual(parse_header(raw)['image_bytes'], size)
+        with self.assertRaisesRegex(ValueError, '16 MiB'):
+            pack_pie(image,4096,size-4096,size-4096,[0],0)
+        with self.assertRaisesRegex(ValueError, '16 MiB'):
+            parse_header(raw+b'x')
+
+    def test_pie_relocations_must_be_strictly_increasing(self):
+        for relocs in ([8,8],[16,8]):
+            with self.assertRaisesRegex(ValueError, 'relocation'):
+                pack_pie(bytes(4096),4096,0,0,relocs,0)
+        raw = pack_pie(bytes(4096),4096,0,0,[0,8],0)
+        self.assertEqual(parse_header(raw)['pie']['reloc_count'], 2)
+        bad = bytearray(raw)
+        bad[-4:] = bad[-8:-4]
+        struct.pack_into('<I',bad,HEADER_PREFIX.size,crc32_file(bad))
+        with self.assertRaisesRegex(ValueError, 'relocation'):
+            parse_header(bad)
+
     def test_boot_lifecycle(self):
         with tempfile.TemporaryDirectory() as folder:
             binary = Path(folder)/'lifecycle.exe'
@@ -78,18 +102,25 @@ class CardPayloadTests(unittest.TestCase):
                            cwd=ROOT, check=True, timeout=60)
             subprocess.run([binary], check=True, timeout=10)
 
+    def test_sequential_boot_file(self):
+        with tempfile.TemporaryDirectory() as folder:
+            binary = Path(folder)/'boot_file.exe'
+            subprocess.run([shutil.which('clang') or 'gcc', '-std=c11', '-O2', '-Wall', '-Wextra',
+                            '-Werror', '-Wconversion', '-Wshadow', '-DFX_RAM_TINY=1', '-Iinclude', 'src/card_payload.c',
+                            'src/memory.c', 'tests/boot_file_fixture.c', '-o', str(binary)],
+                           cwd=ROOT, check=True, timeout=60)
+            subprocess.run([binary], check=True, timeout=15)
+
     def test_native_reader_and_packer(self):
         compiler = shutil.which('clang') or shutil.which('gcc')
         if not compiler:
             self.fail('Clang or GCC is required for the card reader fixture')
-        build = ROOT/'build'
-        build.mkdir(exist_ok=True)
-        with tempfile.TemporaryDirectory(prefix='card-payload-',dir=build) as tmp:
+        with tempfile.TemporaryDirectory(prefix='card-payload-') as tmp:
             folder = Path(tmp)
             binary = folder/'fixture.exe'
             compiled = subprocess.run([compiler,'-std=c11','-Wall','-Wextra','-Werror','-Wconversion',
                 '-Wshadow','-I','include','src/card_payload.c','src/memory.c','tests/card_payload_fixture.c',
-                '-o',str(binary)],cwd=ROOT,capture_output=True,text=True,timeout=120)
+                '-o',str(binary)],cwd=ROOT,capture_output=True,text=True,errors='replace',timeout=120)
             self.assertEqual(compiled.returncode,0,compiled.stdout+compiled.stderr)
             fixture = subprocess.run([str(binary)],cwd=ROOT,capture_output=True,text=True,timeout=10)
             self.assertEqual(fixture.returncode,0,fixture.stdout+fixture.stderr)
