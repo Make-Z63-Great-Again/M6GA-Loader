@@ -158,6 +158,17 @@ int main(void) {
     assert(await_card(&card)==FX_INTERRUPTED && !opens[0] && !opens[1]);
     reset();
     assert(!other_slot_event(FX_BOOT_CARD_MOUNT,1) && other_slot_event(P1_A_PENDING,1));
+    /* Poll more frequently only during the first half second of pending A. */
+    reset();
+    control[13]=1u<<FX_BOOT_APP_READY;
+    assert(!dispatch_boot_event(P1_A_PENDING));
+    a_at=0; mount_at=244; response[0]=8;
+    assert(await_card_or_open(&card,&fd)==FX_OK && fd==8 && fake_ms==244);
+    reset();
+    control[13]=1u<<FX_BOOT_APP_READY;
+    assert(!dispatch_boot_event(P1_A_PENDING));
+    a_at=0; mount_at=504; response[0]=8;
+    assert(await_card_or_open(&card,&fd)==FX_OK && fd==8 && fake_ms==510);
     /* A status may precede the actual mount by more than 500 ms. */
     reset();
     control[0]=0;

@@ -194,7 +194,11 @@ static FxResult await_card_or_open(FxCardBootDrive *card, int32_t *early_fd) {
 #endif
         /* No payload has been touched. A subsequent mount can start afresh. */
         if (now-card->began>=MOUNT_MS) return FX_EMPTY;
-        if (fx_card_boot_wait_ms(0,MOUNT_POLL_MS)) return FX_IO;
+        uint32_t poll_ms=MOUNT_POLL_MS;
+#ifdef FX_BOOT_P1
+        if ((events & (1u<<P1_A_PENDING)) && now-card->began<MOUNT_CONFIRM_MS) poll_ms=2u;
+#endif
+        if (fx_card_boot_wait_ms(0,poll_ms)) return FX_IO;
     }
     return FX_OK; /* open_boot rechecks cancellation and mount before each open. */
 }
