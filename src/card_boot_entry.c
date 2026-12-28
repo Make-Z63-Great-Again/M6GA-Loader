@@ -323,6 +323,10 @@ static __attribute__((noinline)) int stock_ui_present(void) {
 }
 #endif
 
+#ifdef FX_BOOT_TIMING
+#include "platform/z63_c201/boot_timing.h"
+#endif
+
 #ifdef FX_BOOT_Z63
 #ifdef FX_Z63_ASYNC_BOOT
 #ifdef FX_BOOT_P1
@@ -449,6 +453,9 @@ static __attribute__((noinline)) FxResult read_boot(BootDiag *d, StageContext *c
     if (fd<0) fd=open_boot(&d->card,0,0);
 #endif
     if (fd<0) return FX_EMPTY;
+#ifdef FX_BOOT_TIMING
+    timing_stamp(d->card.alias, TIMING_OPENED);
+#endif
 #else
     int32_t fd=open_payload(d,FX_BOOT_PAYLOAD_PATH,FX_TEXT_READ);
     if (fd<0) return FX_IO;
@@ -506,6 +513,9 @@ static __attribute__((noinline)) FxResult read_boot(BootDiag *d, StageContext *c
     else
 #endif
     if (fx_card_boot_close(0,fd)) rc=FX_CLOSE;
+#ifdef FX_BOOT_TIMING
+    if (rc==FX_OK) timing_stamp(d->card.alias, TIMING_CLOSED);
+#endif
     if (rc==FX_OK && worker_mount_state(d)!=FX_CARD_MOUNT_READY) rc=FX_INTERRUPTED;
     if (rc==FX_OK) {
 #ifdef FX_Z63_DIAG
@@ -567,6 +577,9 @@ retry_mount: ;
 #endif
 #ifdef FX_Z63_ASYNC_BOOT
     drive_ctx.began=fx_card_boot_clock_ms(0);
+#ifdef FX_BOOT_TIMING
+    timing_stamp(alias, TIMING_WORKER);
+#endif
 #endif
     bump_progress(&drive_ctx);
 #ifdef FX_Z63_DIAG
@@ -670,6 +683,10 @@ retry_mount: ;
         return;
     }
 #endif
+#ifdef FX_BOOT_TIMING
+    timing_stamp(alias, TIMING_HANDOFF);
+    atomic_store_explicit(CTRL_W(alias, TIMING_MAGIC), 0x31543150u, memory_order_release);
+#endif
     NATIVE(staged.image_base + staged.header.entry_offset, FxCardPayloadEntry)(&boot);
     atomic_store_explicit(CTRL_W(alias, 0u), READY, memory_order_release);
 #ifdef FX_Z63_DIAG
@@ -727,6 +744,12 @@ static void start(uint32_t gate_bits) {
     const int32_t id = NATIVE(FX_BOOT_TASK_CREATE, int32_t (*)(const BootTask *))(&task);
 #ifdef FX_BOOT_P1
     if (id>=1) {
+#ifdef FX_BOOT_TIMING
+        atomic_store(CTRL_W(alias,TIMING_MAGIC),0u);
+        atomic_store(CTRL_W(alias,TIMING_MODE),0u);
+        atomic_store(CTRL_W(alias,TIMING_BATCHES),0u);
+        atomic_store(CTRL_W(alias,TIMING_HITS),0u);
+#endif
         P1Slot *slot=(P1Slot *)(stack+STACK_BYTES);
         atomic_init(&slot->media,P1_IDLE);
         atomic_init(&slot->lease,0u);

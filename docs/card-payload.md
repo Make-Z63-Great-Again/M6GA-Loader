@@ -84,3 +84,24 @@ v0.1.5 在 `FxCardPayloadBoot.loader_flags` 新增 `FX_CARD_BOOT_FLAG_LOADER_VER
 v0.1.6 将版本号升至 `0x00010600`，并收敛冷启等待与 Core 读取开销：`CARD_MOUNT`（事件 25）采用 `150 ms` 自适应确认期（仅 `APP_READY` 时仍保持 `500 ms`），`MOUNT_POLL_MS` 由 `20 ms` 降至 `10 ms`，`open_boot()` 采用 `50 / 50 / 100 / 100 / 250... ms` 阶梯重试，`fx_card_boot_read_native()` 栈上中转缓冲区由 `16 KiB` 扩至 `32 KiB`。
 
 READY 只说明入口已返回。判断菜单、插件和关机行为需要运行时自己的证据。独立 BOOT 可以不填写 Fenestra Core 的阶段字段。当前正式 Loader 不主动写 BOOT.LOG。
+
+## T13 boot timing
+
+The opt-in C2.01 P1 build accepts the build flag --boot-timing. It records
+clock ticks and P1 open-policy bits in the Loader control page. The Port
+writes them via its existing cold LOADTIME report. No Loader card writes,
+new RTC behavior or changes to the existing readiness rules.
+
+Control page offsets 400 to 455 hold seven little-endian 64-bit CNTPCT
+samples in this order: worker start, APP_READY, explicit CARD_MOUNT, open
+attempt, successful open return, close return and Core handoff. A missing
+explicit CARD_MOUNT is zero. Offsets 456, 460 and 464 hold 32-bit open policy,
+successful batched reads and cache hits for that open. Policy bits 1, 2, 4
+and 8 indicate early attempt, early success, explicit mount confirmation
+route and status confirmation route. Offset 468 holds record tag 0x31543150
+after publication on a successful handoff. These fields are cold diagnostics.
+
+The EXPEED Loader does not observe the start or exit of the STM32 RTC
+poll, so the Port emits rtc_wait_ms=unavailable for physical runs without a
+separate RTC measurement. The ordinary P1 build stays at the T00 runtime
+version. T13 reports v0.2.1-rc.2.

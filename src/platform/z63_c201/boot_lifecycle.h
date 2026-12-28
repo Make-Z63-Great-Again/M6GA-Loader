@@ -54,12 +54,19 @@ static int dispatch_boot_event(uint32_t event) {
             atomic_load(CTRL_W(a,64u)) && (power_word(a)&POWER_OK)) {
             /* Only an explicit power-down cancellation resumes the same app. */
             atomic_fetch_and(CTRL_W(a,52u),event==POWER_DOWN_CANCEL ? 1u<<FX_BOOT_APP_READY : 0u);
+#ifdef FX_BOOT_TIMING
+            for (unsigned off=TIMING_WORKER;off<=TIMING_MOUNT;off+=8u)
+                atomic_store(timing_field(a, off), 0);
+#endif
             static const uint8_t reset_offs[]={64u,56u,48u,24u,20u,4u,0u};
             for (unsigned i=0u;i<sizeof(reset_offs);++i)
                 atomic_store(CTRL_W(a,reset_offs[i]),0u);
             return 1;
         }
         if (phase!=STARTED || event!=FX_BOOT_CARD_MOUNT) return 0;
+#ifdef FX_BOOT_TIMING
+        timing_stamp(a, TIMING_MOUNT);
+#endif
         latch_mount(a);
 #ifdef FX_BOOT_P1
         atomic_fetch_and(CTRL_W(a,52u),~(1u<<P1_A_PENDING));
@@ -79,6 +86,10 @@ static int record_boot_event(uintptr_t alias, uint32_t event) {
     }
 #endif
     int power_ok=(power_word(alias)&POWER_OK)!=0u;
+#ifdef FX_BOOT_TIMING
+    if (event==FX_BOOT_APP_READY) timing_stamp(alias, TIMING_APP);
+    if (event==FX_BOOT_CARD_MOUNT) timing_stamp(alias, TIMING_MOUNT);
+#endif
     uint32_t bit=1u<<event;
     uint32_t events=atomic_fetch_or(CTRL_W(alias,52u),bit)|bit;
     if (event==FX_BOOT_CARD_MOUNT) {
@@ -183,8 +194,15 @@ static FxResult await_card_or_open(FxCardBootDrive *card, int32_t *early_fd) {
                     now-card->began<=MOUNT_MS-MOUNT_CONFIRM_FAST_MS) {
                     char path[]=FX_BOOT_PAYLOAD_PATH;
                     card->drive=path[0]='A';
+#ifdef FX_BOOT_TIMING
+                    atomic_store(CTRL_W(a,TIMING_MODE),TIMING_EARLY_TRIED);
+                    timing_stamp(a,TIMING_OPEN);
+#endif
                     *early_fd=p1_open(card,path,1);
                     if (*early_fd>=0) {
+#ifdef FX_BOOT_TIMING
+                        atomic_store(CTRL_W(a,TIMING_MODE),TIMING_EARLY_TRIED|TIMING_EARLY_OK);
+#endif
                         atomic_store(CTRL_W(a,20u),FX_BOOT_STAGE_LOADER_READ);
                         return FX_OK;
                     }
@@ -233,6 +251,11 @@ static int32_t open_boot(FxCardBootDrive *card, int32_t open_rc[2], uint32_t *ro
             if (!mounted && !drive_ready(drive)) continue;
             path[0]=card->drive=drive;
 #ifdef FX_BOOT_P1
+#ifdef FX_BOOT_TIMING
+            atomic_fetch_or(CTRL_W(card->alias,TIMING_MODE),
+                            mounted ? TIMING_MOUNT_CONFIRM : TIMING_STATUS_CONFIRM);
+            timing_stamp(card->alias,TIMING_OPEN);
+#endif
             int32_t fd=p1_open(card,path,0);
             if (fd<0 && (atomic_load(GATE_R)&FX_BOOT_GATE_ABORT)) return -1;
 #else

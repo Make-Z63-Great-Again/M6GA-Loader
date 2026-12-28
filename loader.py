@@ -43,6 +43,7 @@ def main():
             sub.add_argument('--eg', type=Path, required=True)
             sub.add_argument('--p1', action='store_true', help='select the 12 KiB C2.01 directory prefetch layout')
         if name == 'build':
+            sub.add_argument('--boot-timing', action='store_true', help='record T13 P1 timing in RAM; requires --p1')
             sub.add_argument('--qemu-prefix', action='store_true',
                              help='build a QEMU-only reader window, incompatible with release tools')
         if name == 'inject':
@@ -62,7 +63,7 @@ def main():
         return firmware_delta.run(p, args.original, out, modified=getattr(args, 'modified', None),
                                   patch=getattr(args, 'patch', None))
     if args.command == 'build':
-        return api.build(p, out, args.eg, qemu_prefix=args.qemu_prefix)
+        return api.build(p, out, args.eg, qemu_prefix=args.qemu_prefix, boot_timing=args.boot_timing)
     if args.command in ('unpack', 'repack'):
         return api.package(p, args.package, args.rsa_key, out, getattr(args, 'eg', None))
     stock = api.stock_body(p, read_bounded(args.eg, p['body_bytes']+2))

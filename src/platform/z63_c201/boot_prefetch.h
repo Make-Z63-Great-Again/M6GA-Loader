@@ -38,6 +38,9 @@ typedef struct {
     _Atomic uint32_t media;
     FxBootWindow window;
     uint8_t *raw;
+#ifdef FX_BOOT_TIMING
+    _Atomic uint32_t batches, hits;
+#endif
 } P1Slot;
 
 static P1Slot *p1_slot(void) {
@@ -88,11 +91,18 @@ p1_read(uintptr_t dev,uint64_t sector,uint32_t count,uint8_t *dst) {
             fx_card_boot_sync_rx(buf,n*512u);
             rc=p1_present(s) ? P1_NATIVE(dev,sector,n,buf) : P1_IO_ERROR;
             fx_card_boot_sync_rx(buf,n*512u);
+#ifdef FX_BOOT_TIMING
+            if (!rc) atomic_fetch_add_explicit(&s->batches,1u,memory_order_relaxed);
+#endif
         }
         if (!rc && n>1u && !(*P1_STATUS&2u)) rc=P1_IO_ERROR;
-        if (!rc && p1_present(s) && atomic_load(P1_READER)==p1_read &&
-            (!n || (n==1u && !w->index) || !fx_boot_window_copy(w,dst,buf)))
-            rc=P1_NATIVE(dev,sector,count,dst);
+        if (!rc && p1_present(s) && atomic_load(P1_READER)==p1_read) {
+            if (!n || (n==1u && !w->index) || !fx_boot_window_copy(w,dst,buf))
+                rc=P1_NATIVE(dev,sector,count,dst);
+#ifdef FX_BOOT_TIMING
+            else atomic_fetch_add_explicit(&s->hits,1u,memory_order_relaxed);
+#endif
+        }
         if (!rc && n && !(*P1_STATUS&2u)) rc=P1_IO_ERROR;
     }
     if (rc || !p1_present(s) || atomic_load(P1_READER)!=p1_read) {
@@ -132,6 +142,10 @@ static __attribute__((noinline)) int32_t p1_open(FxCardBootDrive *card,const cha
             fd=fx_card_boot_open(card,path,FX_TEXT_READ);
         goto done;
     }
+#ifdef FX_BOOT_TIMING
+    atomic_init(&s->batches,0u);
+    atomic_init(&s->hits,0u);
+#endif
     s->raw=raw;
     atomic_store(&s->lease,(uintptr_t)path);
     P1Read expected=P1_NATIVE;
@@ -152,6 +166,12 @@ done:
         atomic_fetch_or(CTRL_W(card->alias,4u),FX_BOOT_GATE_ABORT);
         return -1;
     }
+#ifdef FX_BOOT_TIMING
+    if (fd>=0 && raw) {
+        atomic_store(CTRL_W(card->alias,TIMING_BATCHES),atomic_load(&s->batches));
+        atomic_store(CTRL_W(card->alias,TIMING_HITS),atomic_load(&s->hits));
+    }
+#endif
     return fd;
 }
 #endif

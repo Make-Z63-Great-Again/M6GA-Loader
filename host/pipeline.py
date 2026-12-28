@@ -43,7 +43,9 @@ def profile(path, *, p1=False):
     return p
 
 
-def build(p, out, eg, *, qemu_prefix=False):
+def build(p, out, eg, *, qemu_prefix=False, boot_timing=False):
+    if boot_timing and not p.get("p1"):
+        raise ValueError("boot timing requires the P1 layout")
     if p.get('p1') and qemu_prefix:
         raise ValueError('choose one reader layout')
     original = read_bounded(eg, p['body_bytes']+2)
@@ -54,6 +56,8 @@ def build(p, out, eg, *, qemu_prefix=False):
     out.mkdir(parents=True, exist_ok=False)
     out = out.resolve()
     fields = ''.join(f'#define FX_BOOT_{k} {v:#x}\n' for k, v in p['native'].items())
+    if boot_timing:
+        fields += '#define FX_BOOT_TIMING 1\n#define FX_BOOT_LOADER_VERSION 0x00020181u\n'
     (out/'card_boot_profile.h').write_text(
         '#include <stdint.h>\n' + fields +
         f'#define FX_BOOT_DDR_MIN UINT64_C({p["ddr_min"]:#x})\n'
