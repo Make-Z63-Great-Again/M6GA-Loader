@@ -40,7 +40,7 @@ def profile(path):
     return p
 
 
-def build(p, out, eg):
+def build(p, out, eg, *, qemu_prefix=False):
     original = read_bounded(eg, p['body_bytes']+2)
     # Authenticate the whole stock member, hand off only its original body identity.
     digest = sha(stock_body(p, original))
@@ -72,10 +72,28 @@ fx_card_boot_original:
 .inst {p['original_word']:#x}
 b fx_card_boot_continue
 """, encoding='ascii')
-    raw = link_loader(out, asm, p['dispatch']+4, loader=p['loader'], control=p['control'])
+    raw = link_loader(out, asm, p['dispatch']+4, loader=p['loader'], control=p['control'],
+                      qemu_prefix=qemu_prefix)
+    if qemu_prefix:
+        result = reader_manifest(p, raw, digest)
+        atomic_new(out/'qemu-window.json', encoded(result))
+        return result
     result = manifest(p, raw, digest)
     atomic_new(out/'bootstrap.json', encoded(result))
     return result
+
+
+def reader_manifest(p, raw, digest):
+    # Separate identity and filenames. Release insert/replay never accept this layout.
+    start = p['loader'] - 4096
+    capacity = p['control'] - start
+    if (capacity != 12288 or start - p['arena'] != 0x5c000 or
+            not 4100 <= len(raw) <= capacity or not any(raw[:4096]) or not any(raw[4096:4100])):
+        raise ValueError('invalid QEMU reader window')
+    return dict(qemu_only=True, profile_sha256=sha(encoded(p)), application_sha256=digest,
+                entry_va=hex(p['loader']), window_va=hex(start), capacity=capacity,
+                flat_capacity=start-p['arena'], image_bytes=len(raw), image_sha256=sha(raw),
+                window_sha256=sha(raw.ljust(capacity, b'\0')))
 
 
 def manifest(p, raw, digest):

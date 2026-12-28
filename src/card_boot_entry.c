@@ -7,6 +7,11 @@
 _Static_assert(FX_BOOT_LOADER_ABI == FX_LOADER_ABI_VER, "loader ABI constant sync");
 _Static_assert(FX_CARD_PAYLOAD_ABI == FX_BOOT_PAYLOAD_ABI_VER, "payload ABI constant sync");
 
+#ifdef FX_QEMU_READER_PAGE
+_Static_assert(FX_CARD_PAYLOAD_ADDRESS + FX_CARD_PAYLOAD_CAPACITY + 3u * FX_BOOT_PAGE ==
+               FX_BOOT_CONTROL_ADDRESS, "reader page overlaps the payload arena");
+#endif
+
 #define NATIVE(address, type) ((type)(uintptr_t)(address))
 #define CTRL_W(alias, off) ((_Atomic uint32_t *)((alias) + (off)))
 #define PHASE_R ((const _Atomic uint32_t *)(uintptr_t)FX_BOOT_CONTROL_ADDRESS)

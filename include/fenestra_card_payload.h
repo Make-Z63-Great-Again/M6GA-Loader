@@ -22,7 +22,12 @@
 #define FX_CARD_PIE_HEADER_BYTES            24u
 #define FX_CARD_PIE_MAX_BYTES               (16u * 1024u * 1024u)
 #define FX_CARD_PAYLOAD_ADDRESS 0x401a0000
+#ifdef FX_QEMU_READER_PAGE
+/* The offline reader occupies the last page of the flat/veneer arena. */
+#define FX_CARD_PAYLOAD_CAPACITY 0x5c000
+#else
 #define FX_CARD_PAYLOAD_CAPACITY 0x5d000
+#endif
 #define FX_CARD_READ_MAX (16u * 1024u * 1024u)
 
 /* Loader runtime capability bits advertised via FxCardPayloadBoot.loader_flags

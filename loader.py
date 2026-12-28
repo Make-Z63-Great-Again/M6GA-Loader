@@ -41,6 +41,9 @@ def main():
             sub.add_argument('--rsa-key', type=Path, required=True)
         if name in ('build', 'inject', 'zplugin', 'repack'):
             sub.add_argument('--eg', type=Path, required=True)
+        if name == 'build':
+            sub.add_argument('--qemu-prefix', action='store_true',
+                             help='build a QEMU-only reader window, incompatible with release tools')
         if name == 'inject':
             group = sub.add_mutually_exclusive_group(required=True)
             group.add_argument('--loader', type=Path)
@@ -58,7 +61,7 @@ def main():
         return firmware_delta.run(p, args.original, out, modified=getattr(args, 'modified', None),
                                   patch=getattr(args, 'patch', None))
     if args.command == 'build':
-        return api.build(p, out, args.eg)
+        return api.build(p, out, args.eg, qemu_prefix=args.qemu_prefix)
     if args.command in ('unpack', 'repack'):
         return api.package(p, args.package, args.rsa_key, out, getattr(args, 'eg', None))
     stock = api.stock_body(p, read_bounded(args.eg, p['body_bytes']+2))

@@ -1,5 +1,6 @@
 """No Nikon inputs are needed for the mutation and rejection tests."""
 from pathlib import Path
+import shutil
 import sys
 import tempfile
 import unittest
@@ -59,6 +60,42 @@ class Pipeline(unittest.TestCase):
         self.raw.with_suffix('.json').write_bytes(api.encoded(api.manifest(self.p, b'test', full)))
         with self.assertRaisesRegex(ValueError, 'manifest'):
             api.insert(self.p, self.original, self.raw)
+
+    def test_qemu_window_is_not_a_release_loader(self):
+        cfg = api.profile(self.cfg)
+        digest = api.sha(self.original)
+        raw = b'R' + bytes(4095) + b'BOOT'
+        report = api.reader_manifest(cfg, raw, digest)
+        self.assertEqual(report['flat_capacity'], 368*1024)
+        self.assertEqual(report['entry_va'], hex(cfg['loader']))
+        self.assertEqual(report['window_sha256'], api.sha(raw.ljust(12288, b'\0')))
+        changed = api.reader_manifest(cfg, b'X'+raw[1:], digest)
+        self.assertNotEqual(report['window_sha256'], changed['window_sha256'])
+        self.raw.write_bytes(raw)
+        self.raw.with_suffix('.json').write_bytes(api.encoded(report))
+        with self.assertRaisesRegex(ValueError, 'manifest'):
+            api.insert(cfg, self.original, self.raw)
+        for bad in (bytes(4096)+b'BOOT', raw[:4097], raw[:4096]+bytes(4), raw+bytes(8192)):
+            with self.assertRaisesRegex(ValueError, 'reader window'):
+                api.reader_manifest(cfg, bad, digest)
+
+    def test_qemu_reader_links_below_the_original_entry(self):
+        if not all(shutil.which(t) for t in ('clang','ld.lld','llvm-objcopy','llvm-nm')):
+            self.skipTest('LLVM tools unavailable')
+        cfg = api.profile(self.cfg)
+        eg = self.raw.with_suffix('.bi')
+        eg.write_bytes(api.member(self.original))
+        out = eg.parent/'qemu'
+        with patch.object(api, 'stock_body', return_value=self.original):
+            result = api.build(cfg, out, eg, qemu_prefix=True)
+        self.assertTrue(result['qemu_only'])
+        self.assertEqual((out/'qemu-window.json').read_bytes(), api.encoded(result))
+        self.assertFalse((out/'bootstrap.bin').exists())
+        self.assertFalse((out/'bootstrap.json').exists())
+        raw = (out/'qemu-window.bin').read_bytes()
+        self.assertEqual(result['image_sha256'], api.sha(raw))
+        self.assertTrue(any(raw[:4096]))
+        self.assertLessEqual(len(raw), 12288)
 
     def test_changed_profile(self):
         edited = self.raw.with_suffix('.toml')

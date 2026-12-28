@@ -37,6 +37,16 @@ python loader.py build --profile "$CFG" --eg "$EG" --output "$WORK/release"
 
 `bootstrap.bin` 是链接到指定虚拟地址的裸 AArch64 代码。相邻的 `bootstrap.json` 记录二进制摘要、大小、配置摘要和分支。后续命令同时读取这两个文件，请一起保留。仅复制裸代码到 EG 会遗漏入口分支和 CRC16。不要把裸代码当作卡上的 BOOT 或完整 EG。
 
+### 仅供 QEMU 的额外读取页
+
+```sh
+python loader.py build --qemu-prefix --profile "$CFG" --eg "$EG" --output "$WORK/qemu"
+```
+
+此选项单独生成 `qemu-window.bin` 与 `qemu-window.json`。仅用于离线仿真，不生成发行清单。正常构建、注入和回放仍使用原有 8 KiB 限制。模拟器应按清单中的 `window_va` 载入镜像，补零至 `capacity`，按 `window_sha256` 比对整个 12 KiB，再从原 `entry_va` 进入。镜像首字节是读取函数，入口位于镜像内偏移 4096。旧版 Port 的日志 CRC 只覆盖最后两页。
+
+实验将 `read_boot` 放入紧邻入口之前的一页，保留控制页、启动时序、原厂文件服务及校验。Flat 载荷和跳板共用的空间从 372 KiB 减至 368 KiB，验证旧 Flat 包时向宿主解析器传入清单的 `flat_capacity`。PIE 的独立内存上限保持不变。此选项仅验证空间布局，不启用目录预读。
+
 ## 生成和检查 zplugin
 
 ```sh
