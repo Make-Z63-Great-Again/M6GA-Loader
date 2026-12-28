@@ -93,14 +93,20 @@ class CardPayloadTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'relocation'):
             parse_header(bad)
 
-    def test_boot_lifecycle(self):
+    def run_boot_fixture(self, name):
         with tempfile.TemporaryDirectory() as folder:
-            binary = Path(folder)/'lifecycle.exe'
+            binary = Path(folder)/(name+'.exe')
             subprocess.run([shutil.which('clang') or 'gcc', '-std=c11', '-Wall', '-Wextra',
                             '-Werror', '-Wconversion', '-Wshadow', '-Iinclude',
-                            'tests/boot_lifecycle_fixture.c', '-o', str(binary)],
+                            f'tests/boot_{name}_fixture.c', '-o', str(binary)],
                            cwd=ROOT, check=True, timeout=60)
             subprocess.run([binary], check=True, timeout=10)
+
+    def test_boot_lifecycle(self):
+        self.run_boot_fixture('lifecycle')
+
+    def test_boot_window(self):
+        self.run_boot_fixture('window')
 
     def test_native_reader_and_packer(self):
         compiler = shutil.which('clang') or shutil.which('gcc')
