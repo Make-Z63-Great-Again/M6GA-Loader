@@ -837,14 +837,16 @@ uint64_t fx_card_boot_dispatch(void *message, uint32_t synchronous) {
     const uint32_t event = message ? *(const uint32_t *)((const uint8_t *)message + FX_BOOT_EVENT_OFFSET) : UINT32_MAX;
 #ifdef FX_Z63_ASYNC_BOOT
 #ifdef FX_BOOT_P1
-    int other_slot=event==P1_A_PENDING && *(const uint32_t *)((const uint8_t *)message+40u)!=0;
-    if (message && event>=23u && event<=28u)
-        p1_card_event(*(const uint32_t *)((const uint8_t *)message+40u));
+    uint32_t slot=event>=23u && event<=28u ? *(const uint32_t *)((const uint8_t *)message+40u) : 0;
+    int handled=other_slot_event(event,slot);
+    /* Close an existing worker's open window before the stock mount handler runs. */
+    if (event==P1_A_PENDING && !slot) handled=!dispatch_boot_event(event);
+    if (event>=23u && event<=28u) p1_card_event(slot);
 #endif
     if (event == FX_BOOT_SHUTDOWN) cancel_pending_load();
     uint64_t result=fx_card_boot_original(message,synchronous);
 #ifdef FX_BOOT_P1
-    if (other_slot) return result;
+    if (handled) return result;
 #endif
     if (dispatch_boot_event(event)) start(event);
     return result;

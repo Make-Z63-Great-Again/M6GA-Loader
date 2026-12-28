@@ -18,6 +18,10 @@
 #define FX_BOOT_OPEN_TRACE_ADDRESS   (FX_BOOT_CONTROL_ADDRESS + 60u)
 #define FX_BOOT_POWER_DIAG_ADDRESS   (FX_BOOT_CONTROL_ADDRESS + 68u)
 enum { FX_BOOT_MOUNT_PENDING = 0u, FX_BOOT_MOUNT_READY = 1u, FX_BOOT_MOUNT_FAILED = 2u };
+#ifdef FX_BOOT_P1
+/* Slot A may report ready before CardMountComplete. Only its own completion clears this bit. */
+enum { P1_A_PENDING=23u };
+#endif
 #define FX_BOOT_LOADER_ABI           3u
 #define FX_BOOT_DRIVE_MAGIC          UINT32_C(0x46584400)
 #ifndef FX_BOOT_ALIAS_ADDRESS

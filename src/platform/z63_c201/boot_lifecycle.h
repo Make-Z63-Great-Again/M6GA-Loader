@@ -12,18 +12,30 @@ static void latch_mount(uintptr_t alias) {
 }
 
 #ifdef FX_BOOT_P1
-/* Slot A can report ready between C2.01 event 23 and CardMountComplete. */
-enum { P1_A_PENDING=23u };
+static void pending_a_mount(uintptr_t a) {
+    /* A replacement card cannot inherit a completion or retry from its predecessor. */
+    atomic_fetch_or(CTRL_W(a,52u),1u<<P1_A_PENDING);
+    atomic_store(CTRL_W(a,56u),0u);
+    atomic_fetch_and(CTRL_W(a,52u),~(1u<<FX_BOOT_CARD_MOUNT));
+    atomic_store(CTRL_W(a,48u),FX_BOOT_MOUNT_PENDING);
+}
+
+static int other_slot_event(uint32_t event, uint32_t slot) {
+    if (!slot) return 0;
+    if (event==P1_A_PENDING) return 1;
+    return event==FX_BOOT_CARD_MOUNT && fx_card_boot_control_ready() &&
+           (atomic_load(PHASE_R+13u) & (1u<<P1_A_PENDING));
+}
 #endif
 
-/* Stock dispatch runs first. A charging wake may send APP_READY, then only 16. */
+/* Only A insertion invalidates readiness before stock dispatch. */
 static int dispatch_boot_event(uint32_t event) {
 #ifdef FX_BOOT_P1
     if (event==P1_A_PENDING) {
         if (!fx_card_boot_control_ready() || !atomic_load(PHASE_R)) return 1;
         if (atomic_load(PHASE_R)==STARTED) {
             uintptr_t a=fx_card_boot_active_alias();
-            if (fx_card_boot_alias_matches(a)) atomic_fetch_or(CTRL_W(a,52u),1u<<event);
+            if (fx_card_boot_alias_matches(a)) pending_a_mount(a);
         }
         return 0;
     }
@@ -49,6 +61,9 @@ static int dispatch_boot_event(uint32_t event) {
         }
         if (phase!=STARTED || event!=FX_BOOT_CARD_MOUNT) return 0;
         latch_mount(a);
+#ifdef FX_BOOT_P1
+        atomic_fetch_and(CTRL_W(a,52u),~(1u<<P1_A_PENDING));
+#endif
         atomic_store(CTRL_W(a,56u),1u);
         phase=atomic_load(PHASE_R);
     }
@@ -59,15 +74,19 @@ static int dispatch_boot_event(uint32_t event) {
 static int record_boot_event(uintptr_t alias, uint32_t event) {
 #ifdef FX_BOOT_P1
     if (event==P1_A_PENDING) {
-        atomic_fetch_or(CTRL_W(alias,52u),1u<<event);
+        pending_a_mount(alias);
         return 0;
     }
 #endif
     int power_ok=(power_word(alias)&POWER_OK)!=0u;
     uint32_t bit=1u<<event;
     uint32_t events=atomic_fetch_or(CTRL_W(alias,52u),bit)|bit;
-    if (event==FX_BOOT_CARD_MOUNT)
+    if (event==FX_BOOT_CARD_MOUNT) {
         atomic_store(CTRL_W(alias,48u),FX_BOOT_MOUNT_READY);
+#ifdef FX_BOOT_P1
+        atomic_fetch_and(CTRL_W(alias,52u),~(1u<<P1_A_PENDING));
+#endif
+    }
     return (events & (1u<<FX_BOOT_APP_READY)) && (power_ok || event==FX_BOOT_CARD_MOUNT);
 }
 
@@ -134,8 +153,7 @@ static FxResult await_card_or_open(FxCardBootDrive *card, int32_t *early_fd) {
         uint32_t events=atomic_load(CTRL_W(a,52u));
         int ready=(events & (1u<<FX_BOOT_APP_READY))!=0;
 #ifdef FX_BOOT_P1
-        if ((events & (1u<<P1_A_PENDING)) && !(events & (1u<<FX_BOOT_CARD_MOUNT)))
-            ready=0;
+        if (events & (1u<<P1_A_PENDING)) ready=0;
 #endif
         if (ready && powered() && stock_ui_present()) {
             if (state!=FX_CARD_MOUNT_READY &&
@@ -191,7 +209,11 @@ static int32_t open_boot(FxCardBootDrive *card, int32_t open_rc[2], uint32_t *ro
         atomic_store(CTRL_W(card->alias,56u),0u);
         ++round;
         if (rounds_out) *rounds_out=round;
-        int mounted=(atomic_load(CTRL_W(card->alias,52u)) & (1u<<FX_BOOT_CARD_MOUNT))!=0;
+        uint32_t events=atomic_load(CTRL_W(card->alias,52u));
+#ifdef FX_BOOT_P1
+        if (events & (1u<<P1_A_PENDING)) return -1;
+#endif
+        int mounted=(events & (1u<<FX_BOOT_CARD_MOUNT))!=0;
         for (char drive='A';drive<='B';++drive) {
             if (worker_mount_state(card)!=FX_CARD_MOUNT_READY || !powered()) return -1;
             if (!mounted && !drive_ready(drive)) continue;

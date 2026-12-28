@@ -90,9 +90,8 @@ FxResult fx_card_boot_wait_ms(void *ctx, uint32_t ms) {
     (void)ctx;
     fake_ms+=ms*slow;
     if (mount_at && fake_ms>=mount_at) {
-        control[12]=FX_BOOT_MOUNT_READY;
-        control[13]|=(1u<<FX_BOOT_APP_READY)|(1u<<FX_BOOT_CARD_MOUNT);
-        control[14]=1u;
+        control[13]|=1u<<FX_BOOT_APP_READY;
+        assert(!dispatch_boot_event(FX_BOOT_CARD_MOUNT));
         mount_at=0;
     }
     if (cancel_at && fake_ms>=cancel_at) cancel_pending_load();
@@ -138,6 +137,27 @@ int main(void) {
     }
     /* A ready at mount can open immediately. A miss cannot advance B. */
     int32_t fd;
+    /* A new insertion invalidates even a previously complete mount. */
+    reset();
+    control[0]=0;
+    assert(!record_boot_event(card.alias,FX_BOOT_CARD_MOUNT));
+    assert(!record_boot_event(card.alias,P1_A_PENDING));
+    assert(record_boot_event(card.alias,FX_BOOT_APP_READY));
+    control[0]=STARTED;
+    a_at=0; mount_at=640; response[0]=8;
+    assert(await_card_or_open(&card,&fd)==FX_OK && fd==8 && fake_ms==640);
+    assert(!other_slot_event(FX_BOOT_CARD_MOUNT,1));
+    reset();
+    control[13]=1u<<FX_BOOT_APP_READY;
+    assert(!dispatch_boot_event(FX_BOOT_CARD_MOUNT) && control[14]);
+    assert(!dispatch_boot_event(P1_A_PENDING));
+    assert(!control[14]);
+    assert(other_slot_event(FX_BOOT_CARD_MOUNT,1) && !other_slot_event(FX_BOOT_CARD_MOUNT,0));
+    assert(open_boot(&card,open_rc,&rounds)<0 && !opens[0] && !opens[1]);
+    a_at=0; response[0]=8; cancel_at=720;
+    assert(await_card(&card)==FX_INTERRUPTED && !opens[0] && !opens[1]);
+    reset();
+    assert(!other_slot_event(FX_BOOT_CARD_MOUNT,1) && other_slot_event(P1_A_PENDING,1));
     /* A status may precede the actual mount by more than 500 ms. */
     reset();
     control[0]=0;

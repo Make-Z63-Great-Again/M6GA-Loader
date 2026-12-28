@@ -118,6 +118,8 @@ static __attribute__((noinline)) int32_t p1_open(FxCardBootDrive *card,const cha
     if (!atomic_compare_exchange_strong(&s->media,&idle,P1_ACTIVE)) return -1;
     int32_t fd=-1;
     uint8_t *raw=0;
+    /* An insertion can race the worker's last poll before it claimed ACTIVE. */
+    if (atomic_load(CTRL_W(card->alias,52u)) & (1u<<P1_A_PENDING)) goto done;
     if (drive_ready('A') && *(const volatile uintptr_t *)v==P1_DEVICE &&
         v[0x72]==4u && v[0x3c]==9u && *(const volatile uint16_t *)(v+0x74)==512u &&
         atomic_load(P1_READER)==P1_NATIVE && !atomic_load(&s->lease) &&

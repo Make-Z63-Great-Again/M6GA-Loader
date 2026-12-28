@@ -5,6 +5,7 @@
 #include <string.h>
 #include "fenestra_text.h"
 #define FX_Z63_ASYNC_BOOT 1
+#define FX_BOOT_P1 1
 #define FX_BOOT_CONTROL_ADDRESS ((uintptr_t)control)
 #include "../src/card_boot_native.h"
 
@@ -137,6 +138,11 @@ static void run_cases(int early) {
         status=mapped ? 2u : 0u;
         held=resume=freed=singles=0;
         slot.media=P1_IDLE;
+        if (scenario==HIT) {
+            atomic_store(CTRL_W(card.alias,52u),1u<<P1_A_PENDING);
+            assert(p1_open(&card,"A:BOOT",early)<0 && slot.media==P1_IDLE && !freed);
+            atomic_store(CTRL_W(card.alias,52u),0u);
+        }
         int fallback=scenario==NO_MEMORY || scenario==OTHER_DRIVE;
         if (early && fallback) {
             assert(p1_open(&card,"A:BOOT",1)<0 && slot.media==P1_IDLE && !freed);
