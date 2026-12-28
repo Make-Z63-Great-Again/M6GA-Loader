@@ -128,6 +128,14 @@ int main(void) {
     assert(!fx_card_boot_read_chunk(direct_read,7,buf+513,9,&n) && n==9 && syncs==4);
 
 #ifdef FX_BOOT_P1
+    static _Alignas(8) uint32_t src[19], dst[19];
+    for (unsigned i=0; i<19; ++i) src[i]=i+1;
+    for (n=0; n<=18; ++n) {
+        memset(dst,0xff,sizeof(dst));
+        fx_card_boot_init_pie(dst,src+1,n*4,18*4);
+        for (unsigned i=0; i<18; ++i) assert(dst[i]==(i<n ? src[i+1] : 0));
+        assert(dst[18]==UINT32_MAX);
+    }
     /* A ready at mount can open immediately. A miss cannot advance B. */
     int32_t fd;
     /* A status may precede the actual mount by more than 500 ms. */

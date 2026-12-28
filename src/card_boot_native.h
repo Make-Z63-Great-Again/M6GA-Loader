@@ -60,7 +60,22 @@ static inline void fx_card_boot_init_pie(void *base, const void *payload,
     Word *dst = (Word *)base;
     const Word *src = (const Word *)payload;
     uint32_t i = 0;
+#ifdef FX_BOOT_P1
+    /* Keep four-byte alignment for the 52-byte PIE header. */
+    for (; i + 8u <= file_data / 4u; i += 8u) {
+        Word a=src[i], b=src[i+1], c=src[i+2], d=src[i+3];
+        dst[i]=a; dst[i+1]=b; dst[i+2]=c; dst[i+3]=d;
+        a=src[i+4]; b=src[i+5]; c=src[i+6]; d=src[i+7];
+        dst[i+4]=a; dst[i+5]=b; dst[i+6]=c; dst[i+7]=d;
+    }
+#endif
     for (; i < file_data / 4u; ++i) dst[i] = src[i];
+#ifdef FX_BOOT_P1
+    for (; i + 8u <= total_mem / 4u; i += 8u) {
+        dst[i] = dst[i+1] = dst[i+2] = dst[i+3] = 0;
+        dst[i+4] = dst[i+5] = dst[i+6] = dst[i+7] = 0;
+    }
+#endif
     for (; i < total_mem / 4u; ++i) dst[i] = 0;
 }
 
