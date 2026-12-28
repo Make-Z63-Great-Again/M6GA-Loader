@@ -1,7 +1,7 @@
 # M6GA-Loader
 
-> [!WARNING]
-> **v0.1.7 开发版。** 保持 Loader ABI 3 与版本号透传。当前修订尚未真机验收。
+> [!NOTE]
+> **v0.1.7 正式发布版。** 保持 Loader ABI 3、版本号透传（`v0.1.7`）、`v0.1.6` 启动/零拷贝修复与 USB 供电唤醒恢复（已撤回实验性启动提速改动）。
 
 Loader 校验完整原厂 C2.01 EG 和 CRC16 后，用去掉末尾两个字节的原厂正文计算交接摘要，恢复 v0.1.1 的 `P_236BBD`。推荐搭配 [Z63RT v0.1.5](https://github.com/Make-Z63-Great-Again/z63-runtime/releases/tag/v0.1.5) 使用（其双身份 BOOT 可识别 `P_236BBD`，并支持冷启动加速与未断电热恢复）。仅接受 `P_D78E4D` 的旧 Port 需要重新构建，改文件名无效。
 
