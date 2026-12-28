@@ -70,7 +70,21 @@ int32_t fx_card_boot_open(void *ctx,const char *path,uint32_t mode) {
     if (first_missing && opens[i]==1) return (int32_t)FX_BOOT_MISSING_ERROR;
     return response[i];
 }
+#ifdef FX_BOOT_P1
+static int p1_removed(void) { return 0; }
+static int32_t p1_open(FxCardBootDrive *d,const char *path,int early) {
+    if (early && !drive_ready('A')) return -1;
+    return fx_card_boot_open(d,path,FX_TEXT_READ);
+}
+#endif
 #include "../src/platform/z63_c201/boot_lifecycle.h"
+
+static FxResult await_card(FxCardBootDrive *d) {
+    int32_t fd;
+    FxResult rc=await_card_or_open(d,&fd);
+    assert(fd<0);
+    return rc;
+}
 
 FxResult fx_card_boot_wait_ms(void *ctx, uint32_t ms) {
     (void)ctx;
@@ -112,6 +126,28 @@ int main(void) {
     assert(!fx_card_boot_read_chunk(direct_read,7,buf+513,65536,&n) && n==511 && syncs==2);
     assert(!fx_card_boot_read_chunk(direct_read,7,buf+1024,65536,&n) && n==65536 && syncs==4);
     assert(!fx_card_boot_read_chunk(direct_read,7,buf+513,9,&n) && n==9 && syncs==4);
+
+#ifdef FX_BOOT_P1
+    /* A ready on the first poll can open immediately. A miss cannot advance B. */
+    int32_t fd;
+    reset();
+    control[13]=1u<<FX_BOOT_APP_READY;
+    latch_mount(card.alias);
+    a_at=b_at=0; response[0]=8; response[1]=9;
+    assert(await_card_or_open(&card,&fd)==FX_OK && fd==8 && !fake_ms);
+    assert(opens[0]==1 && !opens[1] && control[5]==FX_BOOT_STAGE_LOADER_READ);
+    reset();
+    control[13]=1u<<FX_BOOT_APP_READY;
+    latch_mount(card.alias);
+    a_at=b_at=0; response[1]=9;
+    assert(await_card(&card)==FX_OK && fake_ms==150 && opens[0]==1 && !opens[1]);
+    assert(open_boot(&card,open_rc,&rounds)==9 && opens[0]==2 && opens[1]==1);
+    reset();
+    control[13]=1u<<FX_BOOT_APP_READY;
+    latch_mount(card.alias);
+    a_at=0; response[0]=8; ui_ready=20;
+    assert(await_card(&card)==FX_OK && fake_ms==170 && !opens[0]);
+#endif
 
     /* A mount alone cannot release Fenestra's deferred APP_READY work. */
     reset();

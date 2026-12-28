@@ -109,10 +109,10 @@ p1_read(uintptr_t dev,uint64_t sector,uint32_t count,uint8_t *dst) {
     return rc;
 }
 
-static __attribute__((noinline)) int32_t p1_open(FxCardBootDrive *card,const char *path) {
+static __attribute__((noinline)) int32_t p1_open(FxCardBootDrive *card,const char *path,int early) {
     P1Slot *s=p1_slot();
     const volatile uint8_t *v=P1_VOLUME;
-    if (!s || card->drive!='A') return fx_card_boot_open(card,path,FX_TEXT_READ);
+    if (!s || card->drive!='A') return early ? -1 : fx_card_boot_open(card,path,FX_TEXT_READ);
     /* A removal during allocation must not be erased by publishing ACTIVE. */
     uint32_t idle=P1_IDLE;
     if (!atomic_compare_exchange_strong(&s->media,&idle,P1_ACTIVE)) return -1;
@@ -126,7 +126,7 @@ static __attribute__((noinline)) int32_t p1_open(FxCardBootDrive *card,const cha
           *(const volatile uint32_t *)(v+0x80)))
         raw=fx_card_boot_allocate(0,P1_SECTORS*512u+511u);
     if (!raw) {
-        if (!p1_removed() && !(atomic_load(GATE_R)&FX_BOOT_GATE_ABORT))
+        if (!early && !p1_removed() && !(atomic_load(GATE_R)&FX_BOOT_GATE_ABORT))
             fd=fx_card_boot_open(card,path,FX_TEXT_READ);
         goto done;
     }

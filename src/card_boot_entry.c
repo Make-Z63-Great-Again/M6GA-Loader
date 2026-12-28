@@ -426,7 +426,8 @@ static int32_t open_payload(void *context, const char *path, uint32_t mode) {
 /* Boot-only exact-size reader. The Core keeps its original IO ABI. */
 static __attribute__((noinline)) FxResult read_boot(BootDiag *d, StageContext *ctx) {
 #ifdef FX_Z63_ASYNC_BOOT
-    FxResult readiness=await_card(&d->card);
+    int32_t fd;
+    FxResult readiness=await_card_or_open(&d->card,&fd);
     if (readiness!=FX_OK) return readiness;
 #else
     for (unsigned i=0;i<MOUNT_MS/10u;++i) {
@@ -437,9 +438,10 @@ static __attribute__((noinline)) FxResult read_boot(BootDiag *d, StageContext *c
 #endif
 #ifdef FX_Z63_ASYNC_BOOT
 #ifdef FX_Z63_DIAG
-    int32_t fd=open_boot(&d->card,d->open_rc,&d->rounds);
+    if (fd<0) fd=open_boot(&d->card,d->open_rc,&d->rounds);
+    else { d->open_rc[0]=fd; d->rounds=1u; }
 #else
-    int32_t fd=open_boot(&d->card,0,0);
+    if (fd<0) fd=open_boot(&d->card,0,0);
 #endif
     if (fd<0) return FX_EMPTY;
 #else

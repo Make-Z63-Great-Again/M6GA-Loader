@@ -96,7 +96,11 @@ static FxCardMountState worker_mount_state(void *context) {
  * because the delay service counts timer interrupts. Use the 150 ms confirm
  * window after an explicit CARD_MOUNT (event 25); keep the conservative 500 ms
  * window when only APP_READY + drive status latched readiness. */
-static FxResult await_card(FxCardBootDrive *card) {
+static FxResult await_card_or_open(FxCardBootDrive *card, int32_t *early_fd) {
+    *early_fd=-1;
+#ifdef FX_BOOT_P1
+    int first=1;
+#endif
     uintptr_t a=card->alias;
     uint64_t slow_deadline=UINT64_MAX;
     for (;;) {
@@ -118,12 +122,29 @@ static FxResult await_card(FxCardBootDrive *card) {
                     ? MOUNT_CONFIRM_FAST_MS : MOUNT_CONFIRM_MS;
                 if (now+confirm_ms<slow_deadline) slow_deadline=now+confirm_ms;
                 if (now>=slow_deadline) break;
+#ifdef FX_BOOT_P1
+                /* Only a fully ready worker may try A once. A miss keeps the
+                 * original confirmation deadline and A-before-B ordering. */
+                if (first && (events & (1u<<FX_BOOT_CARD_MOUNT))) {
+                    char path[]=FX_BOOT_PAYLOAD_PATH;
+                    card->drive=path[0]='A';
+                    *early_fd=p1_open(card,path,1);
+                    if (*early_fd>=0) {
+                        atomic_store(CTRL_W(a,20u),FX_BOOT_STAGE_LOADER_READ);
+                        return FX_OK;
+                    }
+                    if (atomic_load(GATE_R)&FX_BOOT_GATE_ABORT) return FX_INTERRUPTED;
+                }
+#endif
             } else {
                 slow_deadline=UINT64_MAX;
             }
         } else {
             slow_deadline=UINT64_MAX;
         }
+#ifdef FX_BOOT_P1
+        first=0;
+#endif
         /* No payload has been touched. A subsequent mount can start afresh. */
         if (now-card->began>=MOUNT_MS) return FX_EMPTY;
         if (fx_card_boot_wait_ms(0,MOUNT_POLL_MS)) return FX_IO;
@@ -147,7 +168,7 @@ static int32_t open_boot(FxCardBootDrive *card, int32_t open_rc[2], uint32_t *ro
             if (!mounted && !drive_ready(drive)) continue;
             path[0]=card->drive=drive;
 #ifdef FX_BOOT_P1
-            int32_t fd=p1_open(card,path);
+            int32_t fd=p1_open(card,path,0);
             if (fd<0 && (atomic_load(GATE_R)&FX_BOOT_GATE_ABORT)) return -1;
 #else
             int32_t fd=fx_card_boot_open(card,path,FX_TEXT_READ);

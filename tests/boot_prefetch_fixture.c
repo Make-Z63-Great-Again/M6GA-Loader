@@ -118,7 +118,7 @@ int32_t fx_card_boot_open(void *ctx,const char *path,uint32_t mode) {
     assert(!sector_data[0]);
     return 7; /* Even a successful stock open must not survive cancellation. */
 }
-int main(void) {
+static void run_cases(int early) {
     atomic_store(P1_SLOT(FX_BOOT_CONTROL_ADDRESS),(uintptr_t)&slot);
     atomic_store(PHASE_R,STARTED);
     *(uintptr_t *)volume=P1_DEVICE;
@@ -137,7 +137,12 @@ int main(void) {
         status=mapped ? 2u : 0u;
         held=resume=freed=singles=0;
         slot.media=P1_IDLE;
-        int fd=p1_open(&card,card.drive=='A'?"A:BOOT":"B:BOOT");
+        int fallback=scenario==NO_MEMORY || scenario==OTHER_DRIVE;
+        if (early && fallback) {
+            assert(p1_open(&card,"A:BOOT",1)<0 && slot.media==P1_IDLE && !freed);
+            continue;
+        }
+        int fd=p1_open(&card,card.drive=='A'?"A:BOOT":"B:BOOT",early);
         assert(atomic_load(P1_READER)==(scenario==REBIND?replacement:native_read));
         assert(!slot.lease && fd==(scenario>=MISSING?-1:7));
         if (scenario==DRAIN) {
@@ -151,5 +156,10 @@ int main(void) {
         if (scenario==HIT) { p1_card_event(0); assert(p1_removed()); }
         if (scenario==MISSING) assert(slot.media==P1_IDLE);
     }
+}
+
+int main(void) {
+    run_cases(0);
+    run_cases(1);
     return 0;
 }

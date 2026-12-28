@@ -93,12 +93,12 @@ class CardPayloadTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'relocation'):
             parse_header(bad)
 
-    def run_boot_fixture(self, name):
+    def run_boot_fixture(self, name, *flags):
         with tempfile.TemporaryDirectory() as folder:
             binary = Path(folder)/(name+'.exe')
             subprocess.run([shutil.which('clang') or 'gcc', '-std=c11', '-Wall', '-Wextra',
                             '-Werror', '-Wconversion', '-Wshadow', '-Iinclude',
-                            *(['-pthread'] if name == 'prefetch' else []),
+                            *flags,
                             f'tests/boot_{name}_fixture.c', '-o', str(binary)],
                            cwd=ROOT, check=True, timeout=60)
             subprocess.run([binary], check=True, timeout=10)
@@ -106,8 +106,11 @@ class CardPayloadTests(unittest.TestCase):
     def test_boot_lifecycle(self):
         self.run_boot_fixture('lifecycle')
 
+    def test_boot_lifecycle_p1(self):
+        self.run_boot_fixture('lifecycle', '-DFX_BOOT_P1=1')
+
     def test_boot_prefetch(self):
-        self.run_boot_fixture('prefetch')
+        self.run_boot_fixture('prefetch', '-pthread')
 
     def test_boot_window(self):
         self.run_boot_fixture('window')
