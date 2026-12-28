@@ -139,11 +139,8 @@ typedef struct {
     BootDiag *log;
 #endif
     FxCardPayloadHeader header;
-    /* For a validated PIE the extension begins with its FPI1 header. */
-    union {
-        FxCardPieHeader pie;
-        uint8_t extra[FX_CARD_PAYLOAD_HEADER_MAX - FX_CARD_PAYLOAD_HEADER_BYTES];
-    };
+    FxCardPieHeader pie;
+    uint8_t extra[FX_CARD_PAYLOAD_HEADER_MAX - FX_CARD_PAYLOAD_HEADER_BYTES];
     uint32_t extra_bytes;
     uintptr_t image_base;
     uint32_t image_rx_bytes, image_mem_bytes;
@@ -185,6 +182,7 @@ static FxResult stage(void *context, const void *data, uint32_t bytes) {
 
     const uint8_t *payload = (const uint8_t *)data + ctx->header.header_bytes;
     if ((ctx->header.flags & FX_CARD_PAYLOAD_FLAG_PIE) != 0u) {
+        memcpy(&ctx->pie, (const uint8_t *)data + FX_CARD_PAYLOAD_HEADER_BYTES, sizeof(ctx->pie));
         uint32_t total_mem = (ctx->pie.rx_bytes + ctx->pie.rw_mem_bytes + FX_BOOT_PAGE - 1u) & ~(FX_BOOT_PAGE - 1u);
         uint32_t file_data = ctx->pie.rx_bytes + ctx->pie.rw_file_bytes;
 #ifdef FX_Z63_DIAG
@@ -413,9 +411,7 @@ static int32_t open_payload(void *context, const char *path, uint32_t mode) {
 #endif
 
 #if defined(FX_Z63_DIAG) || defined(FX_Z63_ASYNC_BOOT)
-#include "platform/z63_c201/boot_file.h"
-
-/* Only BOOT uses this reader. Core retains its original IO ABI. */
+/* Boot-only exact-size reader. The Core keeps its original IO ABI. */
 static __attribute__((noinline)) FxResult read_boot(BootDiag *d, StageContext *ctx) {
 #ifdef FX_Z63_ASYNC_BOOT
     FxResult readiness=await_card(&d->card);
@@ -438,7 +434,62 @@ static __attribute__((noinline)) FxResult read_boot(BootDiag *d, StageContext *c
     int32_t fd=open_payload(d,FX_BOOT_PAYLOAD_PATH,FX_TEXT_READ);
     if (fd<0) return FX_IO;
 #endif
-    return read_boot_file(d,ctx,fd,NATIVE(FX_BOOT_READ,Z63NativeCardRead));
+    uint32_t pos=UINT32_MAX,length=0u,loaded=0u;
+    typedef int32_t (*Seek)(int32_t,int32_t,uint32_t,uint32_t *);
+    Seek seek=NATIVE(FX_BOOT_SEEK,Seek);
+#ifdef FX_Z63_DIAG
+    d->step=1;
+#endif
+    /* This ABI reports the position through the out parameter. */
+    seek(fd,0,2,&length);
+    if (worker_mount_state(d)==FX_CARD_MOUNT_READY)
+        seek(fd,0,0,&pos);
+    FxResult rc=FX_IO;
+    uint8_t *raw=0,*buf=0;
+    if (!pos && length>=28 && length<=FX_CARD_READ_MAX) {
+#ifdef FX_Z63_DIAG
+        d->step=2;
+#endif
+        raw=fx_card_boot_allocate(0,((length+63u)&~63u)+512u);
+        rc=FX_BUDGET;
+        if (raw) {
+            buf=(uint8_t *)(((uintptr_t)raw+511u)&~(uintptr_t)511u);
+#ifdef FX_Z63_DIAG
+            d->step=3;
+#endif
+            while (loaded<length) {
+                rc=FX_INTERRUPTED;
+                if (worker_mount_state(d)!=FX_CARD_MOUNT_READY) break;
+                uint32_t ask=length-loaded,got=0u;
+                if (ask>65536u) ask=65536u;
+                uint32_t read_rc=fx_card_boot_read_chunk(NATIVE(FX_BOOT_READ,Z63NativeCardRead),
+                                                         fd,buf+loaded,ask,&got);
+#ifdef FX_Z63_DIAG
+                d->read_rc=read_rc;
+#endif
+                rc=FX_IO;
+                if (read_rc || !got || got>ask) break;
+                loaded+=got;
+                if (worker_mount_state(d)!=FX_CARD_MOUNT_READY) { rc=FX_INTERRUPTED; break; }
+                bump_progress(d);
+                rc=FX_OK;
+            }
+        }
+    }
+    if (fx_card_boot_close(0,fd)) rc=FX_CLOSE;
+    if (rc==FX_OK && worker_mount_state(d)!=FX_CARD_MOUNT_READY) rc=FX_INTERRUPTED;
+    if (rc==FX_OK) {
+#ifdef FX_Z63_DIAG
+        d->step=4u;
+#endif
+        rc=stage(ctx,buf,loaded);
+    }
+#ifdef FX_Z63_DIAG
+    d->length=length;
+    d->loaded=loaded;
+#endif
+    if (raw) fx_card_boot_release(0,raw);
+    return rc;
 }
 #endif
 
@@ -480,9 +531,8 @@ retry_mount: ;
     io.files.open = open_payload;
 #endif
 #endif
-    /* stage fills the header, used extension and image bounds on success.
-     * Failed reads never reach the handoff. */
     StageContext staged;
+    memset(&staged, 0, sizeof(staged));
 #ifndef FX_BOOT_Z63
     atomic_store_explicit(CTRL_W(alias, 20u), FX_BOOT_STAGE_LOADER_READ, memory_order_release);
 #endif

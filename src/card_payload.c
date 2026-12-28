@@ -106,16 +106,10 @@ FxResult fx_card_pie_relocate(uint8_t *image_rw,uint32_t file_data_bytes,uint64_
 #endif
     if(!image_rw || file_data_bytes<8u || (reloc_count && !relocs_le32))return FX_ARGUMENT;
     const uint8_t *r=(const uint8_t *)relocs_le32;
-#ifdef FX_RAM_TINY
-    /* The standalone Loader stages PIE into pages and reads the table at a
-     * checked 4-byte offset. Avoid three byte-copy calls per relocation. */
-    if (((uintptr_t)image_rw&7u) || ((uintptr_t)r&3u)) return FX_ARGUMENT;
-    r=__builtin_assume_aligned(r,4);
-#endif
     uint32_t prev=0u;
     for(uint32_t i=0u;i<reloc_count;++i) {
         uint32_t off;
-        __builtin_memcpy(&off,r+(size_t)i*4u,sizeof(off));
+        memcpy(&off,r+(size_t)i*4u,4u);
         if((off&7u) || off>file_data_bytes-8u || (i && off<=prev)) {
 #ifdef FX_Z63_DIAG
             failure[0]=i;
@@ -125,13 +119,9 @@ FxResult fx_card_pie_relocate(uint8_t *image_rw,uint32_t file_data_bytes,uint64_
         }
         prev=off;
         uint64_t val;
-        uint8_t *slot=image_rw+off;
-#ifdef FX_RAM_TINY
-        slot=__builtin_assume_aligned(slot,8);
-#endif
-        __builtin_memcpy(&val,slot,sizeof(val));
+        memcpy(&val,image_rw+off,8u);
         val+=runtime_base;
-        __builtin_memcpy(slot,&val,sizeof(val));
+        memcpy(image_rw+off,&val,8u);
     }
     return FX_OK;
 }
