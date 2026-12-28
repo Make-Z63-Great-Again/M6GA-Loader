@@ -14,6 +14,20 @@ static const uint32_t crc32_nibble[16]={
 
 static uint32_t crc32_step(uint32_t crc,const void *data,uint32_t bytes) {
     const uint8_t *p=(const uint8_t *)data;
+#if defined(FX_FREESTANDING) && defined(FX_RAM_TINY) && defined(__AARCH64EL__)
+    /* C2.01 runs the loader at EL1. Keep the portable loop for CPUs without CRC32. */
+    uint64_t features;
+    __asm__("mrs %0, id_aa64isar0_el1" : "=r"(features));
+    if (((features >> 16) & 15u) == 1u && !((uintptr_t)p & 7u)) {
+        typedef uint64_t Word __attribute__((__may_alias__));
+        while (bytes >= 8u) {
+            __asm__(".arch_extension crc\n\tcrc32x %w0, %w0, %1"
+                    : "+r"(crc) : "r"(*(const Word *)p));
+            p += 8;
+            bytes -= 8u;
+        }
+    }
+#endif
     for(uint32_t i=0u;i<bytes;++i) {
         crc^=p[i];
         crc=(crc>>4u)^crc32_nibble[crc&15u];

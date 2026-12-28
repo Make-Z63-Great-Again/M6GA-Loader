@@ -1,4 +1,5 @@
 #include "fenestra_card_payload.h"
+#include "../src/card_boot_native.h"
 #include <assert.h>
 #include <string.h>
 
@@ -105,7 +106,21 @@ static Fixture example(const uint32_t *image,uint32_t bytes,uint32_t entry) {
     return example_ext(image,bytes,entry,0u,0,0u);
 }
 
+static void check_pie_init(void) {
+    _Alignas(8) uint8_t file[52+8192], dst[8192+8];
+    for (unsigned i=0; i<sizeof(file); ++i) file[i]=(uint8_t)(i*37u);
+    for (uint32_t n=4096; n<=8192; n+=4) {
+        memset(dst, 0xa5, sizeof(dst));
+        fx_card_boot_init_pie(dst, file+52, n, 8192);
+        assert(!memcmp(dst, file+52, n));
+        for (unsigned i=n; i<8192; ++i) assert(!dst[i]);
+        for (unsigned i=8192; i<sizeof(dst); ++i) assert(dst[i]==0xa5);
+    }
+}
+
 int main(void) {
+    check_pie_init();
+    assert(fx_card_payload_crc32("123456789",9)==UINT32_C(0xcbf43926));
     const uint32_t first[]={0xd65f03c0u};
     const uint32_t second[]={0xd503201fu,0xd65f03c0u};
     Fixture f=example(first,sizeof(first),0u);

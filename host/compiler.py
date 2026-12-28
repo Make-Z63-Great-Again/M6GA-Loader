@@ -19,12 +19,21 @@ def run(*command, timeout=120):
                           stdout=subprocess.PIPE).stdout
 
 
-def link_loader(out, trampoline, continuation, *, loader, control, timeout=120):
+def link_loader(out, trampoline, continuation, *, loader, control, qemu_prefix=False, p1=False, timeout=120):
     cc, ld, objcopy, nm = (shutil.which(name) for name in ('clang','ld.lld','llvm-objcopy','llvm-nm'))
     if not all((cc,ld,objcopy,nm)):
         raise RuntimeError('clang, ld.lld, llvm-objcopy and llvm-nm are required')
     sources = [ROOT/'src'/name for name in ('card_boot_entry.c','card_boot_native.c','card_payload.c','memory.c')]
     sources.append(ROOT/'src/platform/z63_c201/z63_boot_read.c')
+    prefix = ''
+    start = loader
+    if qemu_prefix or p1:
+        start -= 4096
+        prefix = f""". = {start:#x};
+  .reader : {{ *(.text.read_boot) *(.text.p1_reader) }}
+  ASSERT(SIZEOF(.reader) > 0 && . <= {loader:#x}, "invalid reader page")"""
+        if p1:
+            prefix += f'\n  .p1_tag {loader-4:#x} : {{ LONG(0x01315046) }}'
     objects = []
     for source in (*sources,trampoline):
         obj = out/(source.stem+'.o')
@@ -33,11 +42,14 @@ def link_loader(out, trampoline, continuation, *, loader, control, timeout=120):
                  '-mstrict-align','-mcmodel=tiny','-fno-stack-protector','-fno-asynchronous-unwind-tables',
                  '-ffunction-sections','-fdata-sections',
                  ] if source.suffix == '.c' else []
+        if (qemu_prefix or p1) and source.suffix == '.c':
+            flags.append('-DFX_BOOT_P1=1' if p1 else '-DFX_QEMU_READER_PAGE=1')
         run(cc,'--target=aarch64-none-elf',*flags,'-I',ROOT/'include','-I',out,'-c',source,'-o',obj,timeout=timeout)
         objects.append(obj)
     script = out/'bootstrap.ld'
     script.write_text(f'''ENTRY(fx_card_boot_entry)
 SECTIONS {{
+  {prefix}
   . = {loader:#x};
   .text : {{ KEEP(*(.text.card_boot_entry)) *(.text*) }}
   .rodata : {{ *(.rodata*) }}
@@ -48,13 +60,13 @@ SECTIONS {{
   /DISCARD/ : {{ *(.comment) *(.eh_frame*) *(.note*) }}
 }}
 ''', encoding='ascii')
-    elf, binary = out/'bootstrap.elf', out/'bootstrap.bin'
+    elf, binary = out/'bootstrap.elf', out/('qemu-window.bin' if qemu_prefix else 'bootstrap.bin')
     run(ld,'-m','aarch64elf','-T',script,'--no-undefined','--gc-sections','--icf=safe',
         f'--defsym=fx_card_boot_continue={continuation:#x}',*objects,'-o',elf,timeout=timeout)
     run(objcopy,'-O','binary',elf,binary,timeout=timeout)
     [entry] = [int(line.split()[0],16) for line in run(nm,'--defined-only',elf,timeout=timeout).splitlines()
                if line.endswith(' fx_card_boot_entry')]
     image = binary.read_bytes()
-    if entry != loader or not 0 < len(image) <= control-loader:
+    if entry != loader or not loader-start < len(image) <= control-start:
         raise ValueError('invalid loader address or image size')
     return image

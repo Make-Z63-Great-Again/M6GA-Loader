@@ -70,15 +70,29 @@ int32_t fx_card_boot_open(void *ctx,const char *path,uint32_t mode) {
     if (first_missing && opens[i]==1) return (int32_t)FX_BOOT_MISSING_ERROR;
     return response[i];
 }
+#ifdef FX_BOOT_P1
+static int removed;
+static int p1_removed(void) { return removed; }
+static int32_t p1_open(FxCardBootDrive *d,const char *path,int early) {
+    if (early && !drive_ready('A')) return -1;
+    return fx_card_boot_open(d,path,FX_TEXT_READ);
+}
+#endif
 #include "../src/platform/z63_c201/boot_lifecycle.h"
+
+static FxResult await_card(FxCardBootDrive *d) {
+    int32_t fd;
+    FxResult rc=await_card_or_open(d,&fd);
+    assert(fd<0);
+    return rc;
+}
 
 FxResult fx_card_boot_wait_ms(void *ctx, uint32_t ms) {
     (void)ctx;
     fake_ms+=ms*slow;
     if (mount_at && fake_ms>=mount_at) {
-        control[12]=FX_BOOT_MOUNT_READY;
-        control[13]|=(1u<<FX_BOOT_APP_READY)|(1u<<FX_BOOT_CARD_MOUNT);
-        control[14]=1u;
+        control[13]|=1u<<FX_BOOT_APP_READY;
+        assert(!dispatch_boot_event(FX_BOOT_CARD_MOUNT));
         mount_at=0;
     }
     if (cancel_at && fake_ms>=cancel_at) cancel_pending_load();
@@ -112,6 +126,117 @@ int main(void) {
     assert(!fx_card_boot_read_chunk(direct_read,7,buf+513,65536,&n) && n==511 && syncs==2);
     assert(!fx_card_boot_read_chunk(direct_read,7,buf+1024,65536,&n) && n==65536 && syncs==4);
     assert(!fx_card_boot_read_chunk(direct_read,7,buf+513,9,&n) && n==9 && syncs==4);
+
+#ifdef FX_BOOT_P1
+    static _Alignas(8) uint32_t src[19], dst[19];
+    for (unsigned i=0; i<19; ++i) src[i]=i+1;
+    for (n=0; n<=18; ++n) {
+        memset(dst,0xff,sizeof(dst));
+        fx_card_boot_init_pie(dst,src+1,n*4,18*4);
+        for (unsigned i=0; i<18; ++i) assert(dst[i]==(i<n ? src[i+1] : 0));
+        assert(dst[18]==UINT32_MAX);
+    }
+    reset();
+    control[13]=1u<<FX_BOOT_APP_READY;
+    removed=1;
+    publish_p1_handoff(card.alias,'A');
+    assert(!control[4] && (control[1]&FX_BOOT_GATE_ABORT) && !(control[1]&FX_BOOT_GATE_APP_READY));
+    removed=0;
+    publish_p1_handoff(card.alias,'B');
+    assert(!control[4] && !(control[1]&FX_BOOT_GATE_APP_READY));
+    control[1]=FX_BOOT_GATE_START_OPEN;
+    publish_p1_handoff(card.alias,'B');
+    assert(control[4]==(FX_BOOT_DRIVE_MAGIC|'B') && (control[1]&FX_BOOT_GATE_APP_READY));
+    int32_t fd;
+    /* A new insertion invalidates even a previously complete mount. */
+    reset();
+    control[0]=0;
+    assert(!record_boot_event(card.alias,FX_BOOT_CARD_MOUNT));
+    assert(!record_boot_event(card.alias,P1_A_PENDING));
+    assert(record_boot_event(card.alias,FX_BOOT_APP_READY));
+    control[0]=STARTED;
+    a_at=0; mount_at=640; response[0]=8;
+    assert(await_card_or_open(&card,&fd)==FX_OK && fd==8 && fake_ms==640);
+    assert(!other_slot_event(FX_BOOT_CARD_MOUNT,1));
+    reset();
+    control[13]=1u<<FX_BOOT_APP_READY;
+    assert(!dispatch_boot_event(FX_BOOT_CARD_MOUNT) && control[14]);
+    assert(!dispatch_boot_event(P1_A_PENDING));
+    assert(!control[14]);
+    assert(other_slot_event(FX_BOOT_CARD_MOUNT,1) && !other_slot_event(FX_BOOT_CARD_MOUNT,0));
+    assert(open_boot(&card,open_rc,&rounds)<0 && !opens[0] && !opens[1]);
+    a_at=0; response[0]=8; cancel_at=720;
+    assert(await_card(&card)==FX_INTERRUPTED && !opens[0] && !opens[1]);
+    reset();
+    assert(!other_slot_event(FX_BOOT_CARD_MOUNT,1) && other_slot_event(P1_A_PENDING,1));
+    /* Poll more frequently only during the first half second of pending A. */
+    reset();
+    control[13]=1u<<FX_BOOT_APP_READY;
+    assert(!dispatch_boot_event(P1_A_PENDING));
+    a_at=0; mount_at=244; response[0]=8;
+    assert(await_card_or_open(&card,&fd)==FX_OK && fd==8 && fake_ms==244);
+    reset();
+    control[13]=1u<<FX_BOOT_APP_READY;
+    assert(!dispatch_boot_event(P1_A_PENDING));
+    a_at=0; mount_at=504; response[0]=8;
+    assert(await_card_or_open(&card,&fd)==FX_OK && fd==8 && fake_ms==510);
+    /* A status may precede the actual mount by more than 500 ms. */
+    reset();
+    control[0]=0;
+    assert(dispatch_boot_event(P1_A_PENDING));
+    assert(!record_boot_event(card.alias,P1_A_PENDING) && !probes);
+    assert(record_boot_event(card.alias,FX_BOOT_APP_READY));
+    control[0]=STARTED;
+    a_at=240; mount_at=1120; response[0]=8;
+    assert(await_card_or_open(&card,&fd)==FX_OK && fd==8 && fake_ms==1120 && opens[0]==1);
+    reset();
+    control[13]=1u<<FX_BOOT_APP_READY;
+    assert(!dispatch_boot_event(P1_A_PENDING));
+    a_at=0; response[0]=8; cancel_at=720;
+    assert(await_card(&card)==FX_INTERRUPTED && !opens[0] && !opens[1]);
+    /* A missing completion must time out without probing the filesystem. */
+    reset();
+    control[13]=1u<<FX_BOOT_APP_READY;
+    assert(!dispatch_boot_event(P1_A_PENDING));
+    a_at=0; response[0]=8;
+    assert(await_card(&card)==FX_EMPTY && fake_ms==MOUNT_MS && !opens[0] && !opens[1]);
+    assert(!dispatch_boot_event(FX_BOOT_CARD_MOUNT) && control[14]);
+    assert(retry_late_mount(card.alias));
+    card.began=card.last=fake_ms;
+    assert(await_card_or_open(&card,&fd)==FX_OK && fd==8 && opens[0]==1);
+    /* APP_READY may launch the worker before CardMountComplete. */
+    reset();
+    control[13]=1u<<FX_BOOT_APP_READY;
+    a_at=mount_at=240; response[0]=8;
+    assert(await_card_or_open(&card,&fd)==FX_OK && fd==8 && fake_ms==240);
+    assert(opens[0]==1 && !opens[1] && control[5]==FX_BOOT_STAGE_LOADER_READ);
+    reset();
+    control[13]=1u<<FX_BOOT_APP_READY;
+    a_at=mount_at=240; response[1]=9;
+    assert(await_card(&card)==FX_OK && fake_ms==390 && opens[0]==1 && !opens[1]);
+    assert(open_boot(&card,open_rc,&rounds)==9 && opens[0]==2 && opens[1]==1);
+    reset();
+    control[13]=1u<<FX_BOOT_APP_READY;
+    a_at=mount_at=9990; response[0]=8;
+    assert(await_card(&card)==FX_EMPTY && control[14] && !opens[0]);
+    reset();
+    control[13]=1u<<FX_BOOT_APP_READY;
+    latch_mount(card.alias);
+    a_at=b_at=0; response[0]=8; response[1]=9;
+    assert(await_card_or_open(&card,&fd)==FX_OK && fd==8 && !fake_ms);
+    assert(opens[0]==1 && !opens[1] && control[5]==FX_BOOT_STAGE_LOADER_READ);
+    reset();
+    control[13]=1u<<FX_BOOT_APP_READY;
+    latch_mount(card.alias);
+    a_at=b_at=0; response[1]=9;
+    assert(await_card(&card)==FX_OK && fake_ms==150 && opens[0]==1 && !opens[1]);
+    assert(open_boot(&card,open_rc,&rounds)==9 && opens[0]==2 && opens[1]==1);
+    reset();
+    control[13]=1u<<FX_BOOT_APP_READY;
+    latch_mount(card.alias);
+    a_at=0; response[0]=8; ui_ready=20;
+    assert(await_card(&card)==FX_OK && fake_ms==170 && !opens[0]);
+#endif
 
     /* A mount alone cannot release Fenestra's deferred APP_READY work. */
     reset();
