@@ -41,6 +41,7 @@ def main():
             sub.add_argument('--rsa-key', type=Path, required=True)
         if name in ('build', 'inject', 'zplugin', 'repack'):
             sub.add_argument('--eg', type=Path, required=True)
+            sub.add_argument('--p1', action='store_true', help='select the 12 KiB C2.01 directory prefetch layout')
         if name == 'build':
             sub.add_argument('--qemu-prefix', action='store_true',
                              help='build a QEMU-only reader window, incompatible with release tools')
@@ -53,7 +54,7 @@ def main():
     args = cli.parse_args()
     if args.command == 'inspect':
         return inspect_zplugin(read_bounded(args.patch))
-    p = api.profile(args.profile)
+    p = api.profile(args.profile, p1=getattr(args, 'p1', False))
     out = args.output
     if out.exists() or out.is_symlink():
         raise FileExistsError(out)

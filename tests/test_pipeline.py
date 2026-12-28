@@ -97,6 +97,39 @@ class Pipeline(unittest.TestCase):
         self.assertTrue(any(raw[:4096]))
         self.assertLessEqual(len(raw), 12288)
 
+    def test_p1_is_opt_in_and_round_trips_only_with_its_own_layout(self):
+        cfg = api.profile(self.cfg, p1=True)
+        normal = api.profile(self.cfg)
+        start, end, hook = api.windows(cfg)
+        self.assertEqual((start, end, hook), (0x9c000, 0x9f000, 0xc06ef0))
+        eg = self.raw.with_suffix('.bi')
+        out = eg.parent/'p1'
+        with self.assertRaisesRegex(ValueError, 'one reader layout'):
+            api.build(cfg, out, eg, qemu_prefix=True)
+        if not all(shutil.which(t) for t in ('clang','ld.lld','llvm-objcopy','llvm-nm')):
+            self.skipTest('LLVM tools unavailable')
+        original = bytes(hook+16)
+        eg.write_bytes(api.member(original))
+        with patch.object(api, 'stock_body', return_value=original):
+            report = api.build(cfg, out, eg)
+        self.assertTrue(report['p1'])
+        self.assertEqual(report['flat_capacity'], 368*1024)
+        self.assertEqual(report['loader_va'], hex(normal['loader']))
+        raw = out/'bootstrap.bin'
+        edited = api.insert(cfg, original, raw)
+        self.assertEqual(report['window_sha256'], api.sha(edited[start:end]))
+        delta = api.plugin(cfg, original, edited)
+        self.assertEqual(api.replay(cfg, original, delta), edited)
+        with self.assertRaises(ValueError):
+            api.replay(normal, original, delta)
+        with self.assertRaises(ValueError):
+            api.insert(normal, original, raw)
+        for pos in (start-1, start+4092, start+4096, end):
+            bad = bytearray(edited)
+            bad[pos] ^= 1
+            with self.assertRaises(ValueError):
+                api.validate_changes(cfg, original, bad)
+
     def test_changed_profile(self):
         edited = self.raw.with_suffix('.toml')
         edited.write_text(self.cfg.read_text().replace('0x401fd000', '0x401fc000'))

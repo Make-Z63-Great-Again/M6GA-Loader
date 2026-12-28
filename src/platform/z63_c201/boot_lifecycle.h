@@ -73,6 +73,10 @@ static void publish_app_ready(uintptr_t alias) {
 /* Deadlines are cooperative: never free or unmap an executing payload. */
 static FxCardMountState worker_mount_state(void *context) {
     FxCardBootDrive *d=context;
+#ifdef FX_BOOT_P1
+    if (atomic_load(PHASE_R)==STARTED && p1_removed())
+        atomic_fetch_or(CTRL_W(d->alias,4u),FX_BOOT_GATE_ABORT);
+#endif
     if (atomic_load_explicit(GATE_R,memory_order_acquire)&FX_BOOT_GATE_ABORT)
         return FX_CARD_MOUNT_FAILED;
     uint64_t now=fx_card_boot_clock_ms(0);
@@ -142,7 +146,12 @@ static int32_t open_boot(FxCardBootDrive *card, int32_t open_rc[2], uint32_t *ro
             if (worker_mount_state(card)!=FX_CARD_MOUNT_READY || !powered()) return -1;
             if (!mounted && !drive_ready(drive)) continue;
             path[0]=card->drive=drive;
+#ifdef FX_BOOT_P1
+            int32_t fd=p1_open(card,path);
+            if (fd<0 && (atomic_load(GATE_R)&FX_BOOT_GATE_ABORT)) return -1;
+#else
             int32_t fd=fx_card_boot_open(card,path,FX_TEXT_READ);
+#endif
             if (open_rc) open_rc[drive-'A']=fd;
             if (fd>=0) {
                 atomic_store(CTRL_W(card->alias,20u),FX_BOOT_STAGE_LOADER_READ);

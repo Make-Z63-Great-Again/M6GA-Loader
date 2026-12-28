@@ -14,12 +14,15 @@ def main():
     cli = argparse.ArgumentParser(description=__doc__)
     for key in ('profile', 'package', 'rsa-key', 'output'):
         cli.add_argument('--'+key, required=True, type=Path)
+    cli.add_argument('--p1', action='store_true')
     args = cli.parse_args()
     cfg = tomllib.loads(args.profile.read_text(encoding='utf-8'))
     out = args.output
     out.mkdir(parents=True, exist_ok=False)
 
     def run(command, *inputs, dest):
+        if args.p1 and '--eg' in inputs:
+            inputs = ('--p1', *inputs)
         result = subprocess.run([sys.executable, '-B', ROOT/'loader.py', command, '--profile',
                                  args.profile, *inputs, '--output', dest], check=True,
                                 stdout=subprocess.PIPE, text=True)

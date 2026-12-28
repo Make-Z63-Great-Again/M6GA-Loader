@@ -98,12 +98,16 @@ class CardPayloadTests(unittest.TestCase):
             binary = Path(folder)/(name+'.exe')
             subprocess.run([shutil.which('clang') or 'gcc', '-std=c11', '-Wall', '-Wextra',
                             '-Werror', '-Wconversion', '-Wshadow', '-Iinclude',
+                            *(['-pthread'] if name == 'prefetch' else []),
                             f'tests/boot_{name}_fixture.c', '-o', str(binary)],
                            cwd=ROOT, check=True, timeout=60)
             subprocess.run([binary], check=True, timeout=10)
 
     def test_boot_lifecycle(self):
         self.run_boot_fixture('lifecycle')
+
+    def test_boot_prefetch(self):
+        self.run_boot_fixture('prefetch')
 
     def test_boot_window(self):
         self.run_boot_fixture('window')

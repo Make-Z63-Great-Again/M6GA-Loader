@@ -7,7 +7,7 @@
 _Static_assert(FX_BOOT_LOADER_ABI == FX_LOADER_ABI_VER, "loader ABI constant sync");
 _Static_assert(FX_CARD_PAYLOAD_ABI == FX_BOOT_PAYLOAD_ABI_VER, "payload ABI constant sync");
 
-#ifdef FX_QEMU_READER_PAGE
+#if defined(FX_QEMU_READER_PAGE) || defined(FX_BOOT_P1)
 _Static_assert(FX_CARD_PAYLOAD_ADDRESS + FX_CARD_PAYLOAD_CAPACITY + 3u * FX_BOOT_PAGE ==
                FX_BOOT_CONTROL_ADDRESS, "reader page overlaps the payload arena");
 #endif
@@ -320,6 +320,9 @@ static __attribute__((noinline)) int stock_ui_present(void) {
 
 #ifdef FX_BOOT_Z63
 #ifdef FX_Z63_ASYNC_BOOT
+#ifdef FX_BOOT_P1
+#include "platform/z63_c201/boot_prefetch.h"
+#endif
 #include "platform/z63_c201/boot_lifecycle.h"
 #else
 /* Drive queries can wait on the mount service. Only the worker may issue
@@ -450,6 +453,12 @@ static __attribute__((noinline)) FxResult read_boot(BootDiag *d, StageContext *c
     d->step=1;
 #endif
     /* This ABI reports the position through the out parameter. */
+#ifdef FX_BOOT_P1
+    if (worker_mount_state(d)!=FX_CARD_MOUNT_READY) {
+        if (!p1_removed()) (void)fx_card_boot_close(0,fd);
+        return FX_INTERRUPTED;
+    }
+#endif
     seek(fd,0,2,&length);
     if (worker_mount_state(d)==FX_CARD_MOUNT_READY)
         seek(fd,0,0,&pos);
@@ -485,6 +494,10 @@ static __attribute__((noinline)) FxResult read_boot(BootDiag *d, StageContext *c
             }
         }
     }
+#ifdef FX_BOOT_P1
+    if (p1_removed()) rc=FX_INTERRUPTED;
+    else
+#endif
     if (fx_card_boot_close(0,fd)) rc=FX_CLOSE;
     if (rc==FX_OK && worker_mount_state(d)!=FX_CARD_MOUNT_READY) rc=FX_INTERRUPTED;
     if (rc==FX_OK) {
@@ -606,6 +619,9 @@ retry_mount: ;
         return;
 
 #ifdef FX_Z63_ASYNC_BOOT
+#ifdef FX_BOOT_P1
+    if (p1_removed()) atomic_fetch_or(CTRL_W(alias,4u),FX_BOOT_GATE_ABORT);
+#endif
     publish_app_ready(alias);
 #endif
     /* Reset Core stage/result so standalone non-Fenestra payloads read as STAGE_NONE / FX_OK
@@ -680,7 +696,11 @@ static void start(uint32_t gate_bits) {
     if (!atomic_compare_exchange_strong_explicit(CTRL_W(alias, 0u), &expected, STARTED,
             memory_order_release, memory_order_relaxed))
         return;
+#ifdef FX_BOOT_P1
+    void *allocation = fx_card_boot_allocate(0, STACK_BYTES + 15u + sizeof(P1Slot));
+#else
     void *allocation = fx_card_boot_allocate(0, STACK_BYTES + 15u);
+#endif
     if (!allocation) {
         atomic_store(CTRL_W(alias,24u),FX_BUDGET);
         atomic_store(CTRL_W(alias,0u),SKIPPED);
@@ -691,6 +711,14 @@ static void start(uint32_t gate_bits) {
         .stack_bytes = STACK_BYTES, .stack = stack,
         .processor = FX_BOOT_TASK_PROCESSOR, .affinity = UINT32_MAX};
     const int32_t id = NATIVE(FX_BOOT_TASK_CREATE, int32_t (*)(const BootTask *))(&task);
+#ifdef FX_BOOT_P1
+    if (id>=1) {
+        P1Slot *slot=(P1Slot *)(stack+STACK_BYTES);
+        atomic_init(&slot->media,P1_IDLE);
+        atomic_init(&slot->lease,0u);
+        atomic_store(P1_SLOT(alias),(uintptr_t)slot);
+    }
+#endif
     if (id < 1) fx_card_boot_release(0, allocation);
     /* Once created, the original RTOS may retain its task stack. */
     if (id < 1 || NATIVE(FX_BOOT_TASK_RESUME, int32_t (*)(int32_t))(id)) {
@@ -801,6 +829,10 @@ static void barrier_wait(void) {
 uint64_t fx_card_boot_dispatch(void *message, uint32_t synchronous) {
     const uint32_t event = message ? *(const uint32_t *)((const uint8_t *)message + FX_BOOT_EVENT_OFFSET) : UINT32_MAX;
 #ifdef FX_Z63_ASYNC_BOOT
+#ifdef FX_BOOT_P1
+    if (message && event>=23u && event<=28u)
+        p1_card_event(*(const uint32_t *)((const uint8_t *)message+40u));
+#endif
     if (event == FX_BOOT_SHUTDOWN) cancel_pending_load();
     uint64_t result=fx_card_boot_original(message,synchronous);
     if (dispatch_boot_event(event)) start(event);

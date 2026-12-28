@@ -19,7 +19,7 @@ def run(*command, timeout=120):
                           stdout=subprocess.PIPE).stdout
 
 
-def link_loader(out, trampoline, continuation, *, loader, control, qemu_prefix=False, timeout=120):
+def link_loader(out, trampoline, continuation, *, loader, control, qemu_prefix=False, p1=False, timeout=120):
     cc, ld, objcopy, nm = (shutil.which(name) for name in ('clang','ld.lld','llvm-objcopy','llvm-nm'))
     if not all((cc,ld,objcopy,nm)):
         raise RuntimeError('clang, ld.lld, llvm-objcopy and llvm-nm are required')
@@ -27,11 +27,13 @@ def link_loader(out, trampoline, continuation, *, loader, control, qemu_prefix=F
     sources.append(ROOT/'src/platform/z63_c201/z63_boot_read.c')
     prefix = ''
     start = loader
-    if qemu_prefix:
+    if qemu_prefix or p1:
         start -= 4096
         prefix = f""". = {start:#x};
-  .reader : {{ *(.text.read_boot) }}
-  ASSERT(SIZEOF(.reader) > 0 && . <= {loader:#x}, "invalid QEMU reader page")"""
+  .reader : {{ *(.text.read_boot) *(.text.p1_reader) }}
+  ASSERT(SIZEOF(.reader) > 0 && . <= {loader:#x}, "invalid reader page")"""
+        if p1:
+            prefix += f'\n  .p1_tag {loader-4:#x} : {{ LONG(0x01315046) }}'
     objects = []
     for source in (*sources,trampoline):
         obj = out/(source.stem+'.o')
@@ -40,8 +42,8 @@ def link_loader(out, trampoline, continuation, *, loader, control, qemu_prefix=F
                  '-mstrict-align','-mcmodel=tiny','-fno-stack-protector','-fno-asynchronous-unwind-tables',
                  '-ffunction-sections','-fdata-sections',
                  ] if source.suffix == '.c' else []
-        if qemu_prefix and source.suffix == '.c':
-            flags.append('-DFX_QEMU_READER_PAGE=1')
+        if (qemu_prefix or p1) and source.suffix == '.c':
+            flags.append('-DFX_BOOT_P1=1' if p1 else '-DFX_QEMU_READER_PAGE=1')
         run(cc,'--target=aarch64-none-elf',*flags,'-I',ROOT/'include','-I',out,'-c',source,'-o',obj,timeout=timeout)
         objects.append(obj)
     script = out/'bootstrap.ld'
