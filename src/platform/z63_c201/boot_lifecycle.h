@@ -110,6 +110,16 @@ static void publish_app_ready(uintptr_t alias) {
         atomic_fetch_or(CTRL_W(alias,4u),FX_BOOT_GATE_APP_READY);
 }
 
+#ifdef FX_BOOT_P1
+/* Removal can arrive while the already closed image is being staged. */
+static void publish_p1_handoff(uintptr_t alias, char drive) {
+    if (p1_removed()) atomic_fetch_or(CTRL_W(alias,4u),FX_BOOT_GATE_ABORT);
+    if (atomic_load(GATE_R)&FX_BOOT_GATE_ABORT) return;
+    atomic_store(CTRL_W(alias,16u),FX_BOOT_DRIVE_MAGIC | (uint32_t)(uint8_t)drive);
+    publish_app_ready(alias);
+}
+#endif
+
 /* Deadlines are cooperative: never free or unmap an executing payload. */
 static FxCardMountState worker_mount_state(void *context) {
     FxCardBootDrive *d=context;

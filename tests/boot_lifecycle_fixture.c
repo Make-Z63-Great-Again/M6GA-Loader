@@ -71,7 +71,8 @@ int32_t fx_card_boot_open(void *ctx,const char *path,uint32_t mode) {
     return response[i];
 }
 #ifdef FX_BOOT_P1
-static int p1_removed(void) { return 0; }
+static int removed;
+static int p1_removed(void) { return removed; }
 static int32_t p1_open(FxCardBootDrive *d,const char *path,int early) {
     if (early && !drive_ready('A')) return -1;
     return fx_card_boot_open(d,path,FX_TEXT_READ);
@@ -135,7 +136,17 @@ int main(void) {
         for (unsigned i=0; i<18; ++i) assert(dst[i]==(i<n ? src[i+1] : 0));
         assert(dst[18]==UINT32_MAX);
     }
-    /* A ready at mount can open immediately. A miss cannot advance B. */
+    reset();
+    control[13]=1u<<FX_BOOT_APP_READY;
+    removed=1;
+    publish_p1_handoff(card.alias,'A');
+    assert(!control[4] && (control[1]&FX_BOOT_GATE_ABORT) && !(control[1]&FX_BOOT_GATE_APP_READY));
+    removed=0;
+    publish_p1_handoff(card.alias,'B');
+    assert(!control[4] && !(control[1]&FX_BOOT_GATE_APP_READY));
+    control[1]=FX_BOOT_GATE_START_OPEN;
+    publish_p1_handoff(card.alias,'B');
+    assert(control[4]==(FX_BOOT_DRIVE_MAGIC|'B') && (control[1]&FX_BOOT_GATE_APP_READY));
     int32_t fd;
     /* A new insertion invalidates even a previously complete mount. */
     reset();

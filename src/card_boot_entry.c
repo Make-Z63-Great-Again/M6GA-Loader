@@ -598,9 +598,11 @@ retry_mount: ;
 #else
     atomic_store_explicit(CTRL_W(alias, 24u), (uint32_t)result, memory_order_release);
 #endif
+#ifndef FX_BOOT_P1
     if (result == FX_OK) {
         atomic_store_explicit(CTRL_W(alias, 16u), FX_BOOT_DRIVE_MAGIC | (uint32_t)(uint8_t)drive_ctx.drive, memory_order_release);
     }
+#endif
     uint32_t expected = STARTED;
     if (result != FX_OK) {
         (void)atomic_compare_exchange_strong(CTRL_W(alias, 0u), &expected, SKIPPED);
@@ -625,10 +627,7 @@ retry_mount: ;
         memory_order_seq_cst, memory_order_relaxed))
         return;
 
-#ifdef FX_Z63_ASYNC_BOOT
-#ifdef FX_BOOT_P1
-    if (p1_removed()) atomic_fetch_or(CTRL_W(alias,4u),FX_BOOT_GATE_ABORT);
-#endif
+#if defined(FX_Z63_ASYNC_BOOT) && !defined(FX_BOOT_P1)
     publish_app_ready(alias);
 #endif
     /* Reset Core stage/result so standalone non-Fenestra payloads read as STAGE_NONE / FX_OK
@@ -658,7 +657,14 @@ retry_mount: ;
     (void)save_boot_log(&diag,drive_ctx.drive);
 #endif
 #ifdef FX_Z63_ASYNC_BOOT
+#ifdef FX_BOOT_P1
+    publish_p1_handoff(alias,drive_ctx.drive);
+#endif
     if (atomic_load(GATE_R)&FX_BOOT_GATE_ABORT) {
+#ifdef FX_BOOT_P1
+        atomic_store(CTRL_W(alias,16u),0u);
+        atomic_fetch_and(CTRL_W(alias,4u),~(uint32_t)FX_BOOT_GATE_APP_READY);
+#endif
         atomic_store(CTRL_W(alias,24u),FX_INTERRUPTED);
         atomic_store(CTRL_W(alias,0u),SKIPPED);
         return;
@@ -704,6 +710,7 @@ static void start(uint32_t gate_bits) {
             memory_order_release, memory_order_relaxed))
         return;
 #ifdef FX_BOOT_P1
+    atomic_store(CTRL_W(alias,16u),0u);
     void *allocation = fx_card_boot_allocate(0, STACK_BYTES + 15u + sizeof(P1Slot));
 #else
     void *allocation = fx_card_boot_allocate(0, STACK_BYTES + 15u);
