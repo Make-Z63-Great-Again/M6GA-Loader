@@ -128,8 +128,47 @@ int main(void) {
     assert(!fx_card_boot_read_chunk(direct_read,7,buf+513,9,&n) && n==9 && syncs==4);
 
 #ifdef FX_BOOT_P1
-    /* A ready on the first poll can open immediately. A miss cannot advance B. */
+    /* A ready at mount can open immediately. A miss cannot advance B. */
     int32_t fd;
+    /* A status may precede the actual mount by more than 500 ms. */
+    reset();
+    control[0]=0;
+    assert(dispatch_boot_event(P1_A_PENDING));
+    assert(!record_boot_event(card.alias,P1_A_PENDING) && !probes);
+    assert(record_boot_event(card.alias,FX_BOOT_APP_READY));
+    control[0]=STARTED;
+    a_at=240; mount_at=1120; response[0]=8;
+    assert(await_card_or_open(&card,&fd)==FX_OK && fd==8 && fake_ms==1120 && opens[0]==1);
+    reset();
+    control[13]=1u<<FX_BOOT_APP_READY;
+    assert(!dispatch_boot_event(P1_A_PENDING));
+    a_at=0; response[0]=8; cancel_at=720;
+    assert(await_card(&card)==FX_INTERRUPTED && !opens[0] && !opens[1]);
+    /* A missing completion must time out without probing the filesystem. */
+    reset();
+    control[13]=1u<<FX_BOOT_APP_READY;
+    assert(!dispatch_boot_event(P1_A_PENDING));
+    a_at=0; response[0]=8;
+    assert(await_card(&card)==FX_EMPTY && fake_ms==MOUNT_MS && !opens[0] && !opens[1]);
+    assert(!dispatch_boot_event(FX_BOOT_CARD_MOUNT) && control[14]);
+    assert(retry_late_mount(card.alias));
+    card.began=card.last=fake_ms;
+    assert(await_card_or_open(&card,&fd)==FX_OK && fd==8 && opens[0]==1);
+    /* APP_READY may launch the worker before CardMountComplete. */
+    reset();
+    control[13]=1u<<FX_BOOT_APP_READY;
+    a_at=mount_at=240; response[0]=8;
+    assert(await_card_or_open(&card,&fd)==FX_OK && fd==8 && fake_ms==240);
+    assert(opens[0]==1 && !opens[1] && control[5]==FX_BOOT_STAGE_LOADER_READ);
+    reset();
+    control[13]=1u<<FX_BOOT_APP_READY;
+    a_at=mount_at=240; response[1]=9;
+    assert(await_card(&card)==FX_OK && fake_ms==390 && opens[0]==1 && !opens[1]);
+    assert(open_boot(&card,open_rc,&rounds)==9 && opens[0]==2 && opens[1]==1);
+    reset();
+    control[13]=1u<<FX_BOOT_APP_READY;
+    a_at=mount_at=9990; response[0]=8;
+    assert(await_card(&card)==FX_EMPTY && control[14] && !opens[0]);
     reset();
     control[13]=1u<<FX_BOOT_APP_READY;
     latch_mount(card.alias);

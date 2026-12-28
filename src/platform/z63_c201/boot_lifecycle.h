@@ -11,8 +11,23 @@ static void latch_mount(uintptr_t alias) {
     atomic_store(CTRL_W(alias,48u),FX_BOOT_MOUNT_READY);
 }
 
+#ifdef FX_BOOT_P1
+/* Slot A can report ready between C2.01 event 23 and CardMountComplete. */
+enum { P1_A_PENDING=23u };
+#endif
+
 /* Stock dispatch runs first. A charging wake may send APP_READY, then only 16. */
 static int dispatch_boot_event(uint32_t event) {
+#ifdef FX_BOOT_P1
+    if (event==P1_A_PENDING) {
+        if (!fx_card_boot_control_ready() || !atomic_load(PHASE_R)) return 1;
+        if (atomic_load(PHASE_R)==STARTED) {
+            uintptr_t a=fx_card_boot_active_alias();
+            if (fx_card_boot_alias_matches(a)) atomic_fetch_or(CTRL_W(a,52u),1u<<event);
+        }
+        return 0;
+    }
+#endif
     if (event!=FX_BOOT_CARD_MOUNT && event!=FX_BOOT_APP_READY && event!=POWER_DOWN_CANCEL) return 0;
     if (!fx_card_boot_control_ready()) return event!=POWER_DOWN_CANCEL;
     uint32_t phase=atomic_load(PHASE_R);
@@ -42,6 +57,12 @@ static int dispatch_boot_event(uint32_t event) {
 
 /* A mount may precede APP_READY. Latch it without allocating a worker stack. */
 static int record_boot_event(uintptr_t alias, uint32_t event) {
+#ifdef FX_BOOT_P1
+    if (event==P1_A_PENDING) {
+        atomic_fetch_or(CTRL_W(alias,52u),1u<<event);
+        return 0;
+    }
+#endif
     int power_ok=(power_word(alias)&POWER_OK)!=0u;
     uint32_t bit=1u<<event;
     uint32_t events=atomic_fetch_or(CTRL_W(alias,52u),bit)|bit;
@@ -99,7 +120,7 @@ static FxCardMountState worker_mount_state(void *context) {
 static FxResult await_card_or_open(FxCardBootDrive *card, int32_t *early_fd) {
     *early_fd=-1;
 #ifdef FX_BOOT_P1
-    int first=1;
+    int first_mount=1;
 #endif
     uintptr_t a=card->alias;
     uint64_t slow_deadline=UINT64_MAX;
@@ -111,7 +132,12 @@ static FxResult await_card_or_open(FxCardBootDrive *card, int32_t *early_fd) {
         if (now-card->began<=MOUNT_MS-MOUNT_CONFIRM_FAST_MS)
             atomic_store(CTRL_W(a,56u),0u);
         uint32_t events=atomic_load(CTRL_W(a,52u));
-        if ((events & (1u<<FX_BOOT_APP_READY)) && powered() && stock_ui_present()) {
+        int ready=(events & (1u<<FX_BOOT_APP_READY))!=0;
+#ifdef FX_BOOT_P1
+        if ((events & (1u<<P1_A_PENDING)) && !(events & (1u<<FX_BOOT_CARD_MOUNT)))
+            ready=0;
+#endif
+        if (ready && powered() && stock_ui_present()) {
             if (state!=FX_CARD_MOUNT_READY &&
                 (drive_ready('A') || drive_ready('B'))) {
                 atomic_store(CTRL_W(a,48u),FX_BOOT_MOUNT_READY);
@@ -125,7 +151,8 @@ static FxResult await_card_or_open(FxCardBootDrive *card, int32_t *early_fd) {
 #ifdef FX_BOOT_P1
                 /* Only a fully ready worker may try A once. A miss keeps the
                  * original confirmation deadline and A-before-B ordering. */
-                if (first && (events & (1u<<FX_BOOT_CARD_MOUNT))) {
+                if (first_mount && (events & (1u<<FX_BOOT_CARD_MOUNT)) &&
+                    now-card->began<=MOUNT_MS-MOUNT_CONFIRM_FAST_MS) {
                     char path[]=FX_BOOT_PAYLOAD_PATH;
                     card->drive=path[0]='A';
                     *early_fd=p1_open(card,path,1);
@@ -143,7 +170,9 @@ static FxResult await_card_or_open(FxCardBootDrive *card, int32_t *early_fd) {
             slow_deadline=UINT64_MAX;
         }
 #ifdef FX_BOOT_P1
-        first=0;
+        /* APP_READY may start the worker long before the first mount. */
+        if (!(events & (1u<<FX_BOOT_APP_READY)) || (events & (1u<<FX_BOOT_CARD_MOUNT)))
+            first_mount=0;
 #endif
         /* No payload has been touched. A subsequent mount can start afresh. */
         if (now-card->began>=MOUNT_MS) return FX_EMPTY;
