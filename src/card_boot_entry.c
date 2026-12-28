@@ -191,9 +191,13 @@ static FxResult stage(void *context, const void *data, uint32_t bytes) {
         void *raw = fx_card_boot_allocate(0, total_mem + FX_BOOT_PAGE - 1u);
         if (!raw) return FX_BUDGET;
         uintptr_t base = ((uintptr_t)raw + (FX_BOOT_PAGE - 1u)) & ~(uintptr_t)(FX_BOOT_PAGE - 1u);
+#ifdef FX_Z63_ASYNC_BOOT
+        fx_card_boot_init_pie((void *)base, payload, file_data, total_mem);
+#else
         memcpy((void *)base, payload, file_data);
         if (total_mem > file_data)
             memset((void *)(base + file_data), 0, total_mem - file_data);
+#endif
 #ifdef FX_Z63_DIAG
         log->step=6;
         result=fx_diag_relocate((uint8_t *)base,file_data,base,payload+ctx->pie.reloc_offset,

@@ -51,6 +51,19 @@ void *fx_card_boot_allocate(void *,uint32_t);
 void fx_card_boot_release(void *,void *);
 int32_t fx_card_boot_open(void *,const char *,uint32_t);
 uint32_t fx_card_boot_read_native(void *,int32_t,void *,uint32_t,uint32_t *);
+
+/* Only for validated PIE in owned RAM. read_boot aligns the file to 512 bytes.
+ * Header, file and memory lengths are multiples of four, not necessarily eight. */
+static inline void fx_card_boot_init_pie(void *base, const void *payload,
+                                         uint32_t file_data, uint32_t total_mem) {
+    typedef uint32_t Word __attribute__((__may_alias__));
+    Word *dst = (Word *)base;
+    const Word *src = (const Word *)payload;
+    uint32_t i = 0;
+    for (; i < file_data / 4u; ++i) dst[i] = src[i];
+    for (; i < total_mem / 4u; ++i) dst[i] = 0;
+}
+
 #if defined(FX_Z63_DIAG) || defined(FX_Z63_ASYNC_BOOT)
 #include "platform/z63_c201/z63_boot_read.h"
 /* Caller guarantees [p, p + ((bytes + 63u) & ~63u)) is valid and 64 B aligned. */
