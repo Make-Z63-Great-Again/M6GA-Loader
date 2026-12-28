@@ -44,7 +44,12 @@ _Static_assert(FX_CARD_PAYLOAD_ADDRESS + FX_CARD_PAYLOAD_CAPACITY + 3u * FX_BOOT
 #define FX_BOOT_TASK_PRIORITY 20u
 #endif
 #ifndef FX_BOOT_TASK_PROCESSOR
+#ifdef FX_BOOT_P1
+/* C2.01 uses one-based IDs. Keep Port validation off CPU0 during early mount. */
+#define FX_BOOT_TASK_PROCESSOR 2u
+#else
 #define FX_BOOT_TASK_PROCESSOR 1u
+#endif
 #endif
 #ifndef FX_BOOT_MISSING_ERROR
 #define FX_BOOT_MISSING_ERROR UINT32_C(0x80000010)
