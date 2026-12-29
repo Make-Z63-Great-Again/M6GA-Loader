@@ -122,12 +122,18 @@ static void publish_app_ready(uintptr_t alias) {
 }
 
 #ifdef FX_BOOT_P1
-/* Removal can arrive while the already closed image is being staged. */
-static void publish_p1_handoff(uintptr_t alias, char drive) {
+/* A removal can win while staging or between the two publication stores. */
+static int publish_p1_handoff(uintptr_t alias, char drive) {
     if (p1_removed()) atomic_fetch_or(CTRL_W(alias,4u),FX_BOOT_GATE_ABORT);
-    if (atomic_load(GATE_R)&FX_BOOT_GATE_ABORT) return;
-    atomic_store(CTRL_W(alias,16u),FX_BOOT_DRIVE_MAGIC | (uint32_t)(uint8_t)drive);
-    publish_app_ready(alias);
+    if (!(atomic_load(GATE_R)&FX_BOOT_GATE_ABORT)) {
+        atomic_store(CTRL_W(alias,16u),FX_BOOT_DRIVE_MAGIC | (uint32_t)(uint8_t)drive);
+        publish_app_ready(alias);
+        if (!p1_finish_handoff(alias,drive)) atomic_fetch_or(CTRL_W(alias,4u),FX_BOOT_GATE_ABORT);
+        if (!(atomic_load(GATE_R)&FX_BOOT_GATE_ABORT)) return 1;
+    }
+    atomic_store(CTRL_W(alias,16u),0u);
+    atomic_fetch_and(CTRL_W(alias,4u),~(uint32_t)FX_BOOT_GATE_APP_READY);
+    return 0;
 }
 #endif
 

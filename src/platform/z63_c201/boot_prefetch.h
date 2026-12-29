@@ -54,10 +54,21 @@ static int p1_removed(void) {
 
 /* Invalidate before stock dispatch, including a new mount of the same slot. */
 static void p1_card_event(uint32_t slot) {
-    if (slot || !fx_card_boot_control_ready() || atomic_load(PHASE_R)!=STARTED) return;
+    if (slot || !fx_card_boot_control_ready()) return;
+    uint32_t phase=atomic_load(PHASE_R);
+    if (phase!=STARTED && phase!=HANDED_OFF) return;
     P1Slot *s=p1_slot();
     uint32_t active=P1_ACTIVE;
     if (s) atomic_compare_exchange_strong(&s->media,&active,P1_LOST);
+}
+
+/* Race the last A event on the same word, then retire the slot before Core. */
+static int p1_finish_handoff(uintptr_t alias,char drive) {
+    P1Slot *s=p1_slot();
+    uint32_t active=P1_ACTIVE;
+    if (drive=='A' && (!s || !atomic_compare_exchange_strong(&s->media,&active,P1_IDLE))) return 0;
+    atomic_store(P1_SLOT(alias),0);
+    return 1;
 }
 
 static int p1_present(P1Slot *s) {
