@@ -1,4 +1,4 @@
-/* Exercise the real callback with a held driver read and a competing caller. */
+/* Exercise the P1 callback and handoff with controlled driver and event ordering. */
 #include <assert.h>
 #include <pthread.h>
 #include <stdatomic.h>
@@ -9,10 +9,13 @@
 #define FX_BOOT_CONTROL_ADDRESS ((uintptr_t)control)
 #include "../src/card_boot_native.h"
 
-enum { STARTED=1 };
+enum { STARTED=1, SKIPPED, HANDED_OFF, READY, BARRIER_IDLE_MS=15000,
+       BARRIER_HARD_MS=30000, MOUNT_MS=10000, MOUNT_CONFIRM_MS=500,
+       MOUNT_CONFIRM_FAST_MS=150, MOUNT_POLL_MS=10 };
 static _Alignas(8) uint8_t control[384], volume[192], device[64], request[40], sector_data[512];
 static _Thread_local int caller=1;
-#define CTRL_W(a,off) ((_Atomic uint32_t *)((a)+(off)))
+static _Atomic uint32_t *control_word(uintptr_t a,unsigned off);
+#define CTRL_W(a,off) control_word(a,off)
 #define PHASE_R CTRL_W(FX_BOOT_CONTROL_ADDRESS,0)
 #define GATE_R CTRL_W(FX_BOOT_CONTROL_ADDRESS,4)
 static uint32_t status;
@@ -29,10 +32,35 @@ int fx_card_boot_control_ready(void) { return 1; }
 static int drive_ready(char letter) { return letter=='A'; }
 #include "../src/platform/z63_c201/boot_prefetch.h"
 
+static int remove_during_publish;
+static _Atomic uint32_t *control_word(uintptr_t a,unsigned off) {
+    if (off==52u && remove_during_publish) {
+        /* publish_app_ready reads the event mask after publishing the drive. */
+        remove_during_publish=0;
+        assert(atomic_load((_Atomic uint32_t *)(a+16u))==(FX_BOOT_DRIVE_MAGIC|'A'));
+        p1_card_event(0);
+    }
+    return (_Atomic uint32_t *)(a+off);
+}
+
+#define FX_BOOT_PAYLOAD_PATH FX_CARD_PAYLOAD_PATH
+#define FX_BOOT_APP_READY 20u
+#define FX_BOOT_CARD_MOUNT 25u
+static uint64_t now_ms;
+uint64_t fx_card_boot_clock_ms(void *ctx) { (void)ctx; return now_ms; }
+FxResult fx_card_boot_wait_ms(void *ctx,uint32_t ms) { (void)ctx; now_ms+=ms; return FX_OK; }
+uintptr_t fx_card_boot_active_alias(void) { return FX_BOOT_CONTROL_ADDRESS; }
+int fx_card_boot_alias_matches(uintptr_t a) { return a==FX_BOOT_CONTROL_ADDRESS; }
+static int powered(void) { return 1; }
+static uint32_t power_word(uintptr_t a) { (void)a; return 1u<<25; }
+static int stock_ui_present(void) { return 1; }
+#include "../src/platform/z63_c201/boot_lifecycle.h"
+
 static P1Slot slot;
 static uint8_t storage[P1_SECTORS*512+511];
 static pthread_t reader;
 static _Atomic int held, resume, freed, singles;
+static unsigned closes, successful_after_error;
 static int scenario;
 enum { HIT, UNMAPPED, NO_MEMORY, OTHER_DRIVE, MISSING, UNPLUG_ALLOC, UNPLUG_READ, CANCEL,
        DRIVER_ERROR, REBIND, LINK_LOSS, DRAIN };
@@ -68,6 +96,12 @@ static void *read_batch(void *unused) {
     (void)unused;
     assert(p1_read(P1_DEVICE,101,1,sector_data)==P1_IO_ERROR);
     return NULL;
+}
+uint32_t fx_card_boot_close(void *ctx,int32_t fd) {
+    (void)ctx;
+    assert(fd==7);
+    ++closes;
+    return 0;
 }
 int32_t fx_card_boot_open(void *ctx,const char *path,uint32_t mode) {
     assert(ctx && mode==FX_TEXT_READ && scenario!=UNPLUG_ALLOC);
@@ -117,9 +151,10 @@ int32_t fx_card_boot_open(void *ctx,const char *path,uint32_t mode) {
         assert(rc==(scenario==DRIVER_ERROR ? 37u : P1_IO_ERROR));
     }
     assert(!sector_data[0]);
+    ++successful_after_error;
     return 7; /* Even a successful stock open must not survive cancellation. */
 }
-static void run_cases(int early) {
+static void init_volume(void) {
     atomic_store(P1_SLOT(FX_BOOT_CONTROL_ADDRESS),(uintptr_t)&slot);
     atomic_store(PHASE_R,STARTED);
     *(uintptr_t *)volume=P1_DEVICE;
@@ -130,6 +165,12 @@ static void run_cases(int early) {
     *(uint64_t *)(volume+0xa0)=100;
     *(uint32_t *)(volume+0xb0)=2;
     *(uint32_t *)request=1;
+    atomic_store(P1_READER,native_read);
+    mapped=1;
+    status=2u;
+}
+static void run_cases(int early) {
+    init_volume();
     for (scenario=HIT;scenario<=DRAIN;++scenario) {
         FxCardBootDrive card={.drive=scenario==OTHER_DRIVE?'B':'A',.alias=FX_BOOT_CONTROL_ADDRESS};
         atomic_store(P1_READER,native_read);
@@ -137,6 +178,7 @@ static void run_cases(int early) {
         mapped=scenario!=UNMAPPED;
         status=mapped ? 2u : 0u;
         held=resume=freed=singles=0;
+        successful_after_error=closes=0;
         slot.media=P1_IDLE;
         if (scenario==HIT) {
             atomic_store(CTRL_W(card.alias,52u),1u<<P1_A_PENDING);
@@ -151,6 +193,9 @@ static void run_cases(int early) {
         int fd=p1_open(&card,card.drive=='A'?"A:BOOT":"B:BOOT",early);
         assert(atomic_load(P1_READER)==(scenario==REBIND?replacement:native_read));
         assert(!slot.lease && fd==(scenario>=MISSING?-1:7));
+        /* The stock success alone cannot establish ownership after loss. */
+        if (scenario==CANCEL || scenario==REBIND || scenario==UNPLUG_READ)
+            assert(successful_after_error==1 && !closes);
         if (scenario==DRAIN) {
             assert(!freed);
             resume=1;
@@ -164,8 +209,70 @@ static void run_cases(int early) {
     }
 }
 
+enum { LATE_MOUNT, REINSERT, REMOVE_AT_HANDOFF, REMOVE_DURING_PUBLISH, SHUTDOWN, BOOT_A, BOOT_B };
+static void handoff_case(int event) {
+    uintptr_t a=FX_BOOT_CONTROL_ADDRESS;
+    FxCardBootDrive card={.drive='A',.alias=a};
+    int32_t fd;
+    memset(control,0,sizeof(control));
+    init_volume();
+    now_ms=0;
+    scenario=event==BOOT_B ? OTHER_DRIVE : HIT;
+    freed=singles=0;
+    slot.media=P1_IDLE;
+    atomic_store(GATE_R,FX_BOOT_GATE_START_OPEN);
+    assert(record_boot_event(a,FX_BOOT_APP_READY));
+    if (event==BOOT_B) {
+        card.drive='B';
+        fd=p1_open(&card,"B:BOOT",0);
+    } else {
+        assert(await_card_or_open(&card,&fd)==FX_OK && fd<0 && now_ms==500);
+        fd=open_boot(&card,NULL,NULL);
+        assert(slot.media==P1_ACTIVE);
+    }
+    assert(fd==7);
+    if (event==LATE_MOUNT || event==REINSERT) {
+        /* The same volume fields can also reappear after an insertion. */
+        if (event==REINSERT) {
+            assert(!dispatch_boot_event(P1_A_PENDING));
+            p1_card_event(0);
+        }
+        assert(!other_slot_event(FX_BOOT_CARD_MOUNT,0));
+        p1_card_event(0);
+        assert(!dispatch_boot_event(FX_BOOT_CARD_MOUNT));
+        assert(worker_mount_state(&card)==FX_CARD_MOUNT_FAILED);
+        assert(p1_removed() && (atomic_load(GATE_R)&FX_BOOT_GATE_ABORT));
+        return;
+    }
+    assert(!fx_card_boot_close(NULL,fd));
+    atomic_store(PHASE_R,HANDED_OFF);
+    if (event==SHUTDOWN) cancel_pending_load();
+    else if (event==REMOVE_DURING_PUBLISH) remove_during_publish=1;
+    else p1_card_event(event==BOOT_A ? 1u : 0u);
+    int ready=publish_p1_handoff(a,card.drive);
+    assert(!remove_during_publish);
+    assert(ready==(event==BOOT_A || event==BOOT_B));
+    if (ready) {
+        assert(atomic_load(CTRL_W(a,16u))==(FX_BOOT_DRIVE_MAGIC|(uint32_t)card.drive));
+        assert(atomic_load(GATE_R)==(FX_BOOT_GATE_START_OPEN|FX_BOOT_GATE_APP_READY));
+        p1_card_event(0);
+        assert(slot.media==P1_IDLE && !p1_slot());
+        return;
+    }
+    assert((atomic_load(GATE_R)&FX_BOOT_GATE_ABORT) && !atomic_load(CTRL_W(a,16u)));
+    assert(!(atomic_load(GATE_R)&FX_BOOT_GATE_APP_READY));
+    if (event==SHUTDOWN) assert(atomic_load(GATE_R)&FX_BOOT_GATE_START_CLOSED);
+}
+
 int main(void) {
     run_cases(0);
     run_cases(1);
+    /* A mount racing the last missing open must remain retryable. */
+    memset(control,0,sizeof(control));
+    init_volume();
+    atomic_store(GATE_R,0);
+    assert(!dispatch_boot_event(FX_BOOT_CARD_MOUNT));
+    assert(retry_late_mount(FX_BOOT_CONTROL_ADDRESS));
+    for (int event=LATE_MOUNT;event<=BOOT_B;++event) handoff_case(event);
     return 0;
 }

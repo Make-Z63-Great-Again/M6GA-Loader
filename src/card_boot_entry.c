@@ -671,12 +671,9 @@ retry_mount: ;
 #endif
 #ifdef FX_Z63_ASYNC_BOOT
 #ifdef FX_BOOT_P1
-    publish_p1_handoff(alias,drive_ctx.drive);
-#endif
+    if (!publish_p1_handoff(alias,drive_ctx.drive)) {
+#else
     if (atomic_load(GATE_R)&FX_BOOT_GATE_ABORT) {
-#ifdef FX_BOOT_P1
-        atomic_store(CTRL_W(alias,16u),0u);
-        atomic_fetch_and(CTRL_W(alias,4u),~(uint32_t)FX_BOOT_GATE_APP_READY);
 #endif
         atomic_store(CTRL_W(alias,24u),FX_INTERRUPTED);
         atomic_store(CTRL_W(alias,0u),SKIPPED);
