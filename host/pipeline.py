@@ -2,6 +2,7 @@
 from binascii import crc_hqx
 import json
 from pathlib import Path
+import re
 from tempfile import TemporaryDirectory
 import tomllib
 
@@ -40,6 +41,35 @@ def profile(path):
     return p
 
 
+VERSION_FILE = Path(__file__).resolve().parents[1] / 'VERSION'
+
+
+def packed_loader_version(text):
+    """Parse MAJOR.MINOR.PATCH[-alpha|beta|rc.N] into the M6GL/runtime format."""
+    match = re.fullmatch(r'(\d+)\.(\d+)\.(\d+)(?:-(alpha|beta|rc)\.(\d+))?',
+                         text.strip())
+    if not match:
+        raise ValueError('invalid loader VERSION; expected '
+                         'MAJOR.MINOR.PATCH or MAJOR.MINOR.PATCH-alpha.N|beta.N|rc.N')
+    major, minor, patch = (int(match.group(i)) for i in (1, 2, 3))
+    if max(major, minor, patch) > 255:
+        raise ValueError('loader VERSION component out of range')
+    pre = 0
+    if match.group(4):
+        number = int(match.group(5))
+        if not 1 <= number <= 63:
+            raise ValueError('loader VERSION prerelease number out of range')
+        pre = {'alpha': 0, 'beta': 64, 'rc': 128}[match.group(4)] + number
+    packed = (major << 24) | (minor << 16) | (patch << 8) | pre
+    if not packed:
+        raise ValueError('loader VERSION must not be zero')
+    return packed
+
+
+LOADER_VERSION = packed_loader_version(
+    read_bounded(VERSION_FILE, 64).decode('ascii'))
+
+
 def build(p, out, eg):
     original = read_bounded(eg, p['body_bytes']+2)
     # Authenticate the whole stock member, hand off only its original body identity.
@@ -49,6 +79,7 @@ def build(p, out, eg):
     out.mkdir(parents=True, exist_ok=False)
     out = out.resolve()
     fields = ''.join(f'#define FX_BOOT_{k} {v:#x}\n' for k, v in p['native'].items())
+    fields += f'#define FX_BOOT_LOADER_VERSION {LOADER_VERSION:#x}u\n'
     (out/'card_boot_profile.h').write_text(
         '#include <stdint.h>\n' + fields +
         f'#define FX_BOOT_DDR_MIN UINT64_C({p["ddr_min"]:#x})\n'
@@ -66,6 +97,9 @@ def build(p, out, eg):
 .global fx_card_boot_entry
 fx_card_boot_entry:
 b fx_card_boot_dispatch
+.ascii "M6GL"
+.word {LOADER_VERSION:#x}
+.word 0
 .text
 .global fx_card_boot_original
 fx_card_boot_original:
@@ -110,6 +144,14 @@ def member(body):
 
 def validate_changes(p, original, edited):
     start, end, hook = windows(p)
+    new_header = edited[start+4:start+8] == b'M6GL'
+    if new_header:
+        if edited[start:start+4] != branch(p['loader'], p['loader']+24):
+            raise ValueError('misplaced loader version entry')
+        if int.from_bytes(edited[start+8:start+12], 'little') != LOADER_VERSION:
+            raise ValueError('invalid loader version header')
+        if int.from_bytes(edited[start+12:start+16], 'little') != 0:
+            raise ValueError('invalid loader version flags')
     if (len(edited) != len(original) or edited[:start] != original[:start] or
             edited[end:hook] != original[end:hook] or edited[hook+4:] != original[hook+4:] or
             edited[start:end] == original[start:end] or
