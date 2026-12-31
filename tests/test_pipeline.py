@@ -33,6 +33,14 @@ class Pipeline(unittest.TestCase):
         with self.assertRaises(ValueError):
             api.stock_body(cfg, self.original)
 
+    def test_loader_version_source(self):
+        self.assertEqual(api.packed_loader_version('0.1.8'), 0x00010800)
+        self.assertEqual(api.packed_loader_version('0.1.8-rc.2'), 0x00010882)
+        for bad in ('', 'v0.1.8', '0.1', '0.1.256',
+                    '0.1.8-alpha.0', '0.1.8-beta.64', '0.0.0'):
+            with self.assertRaises(ValueError):
+                api.packed_loader_version(bad)
+
     def test_profile_identity(self):
         cfg = api.profile(self.cfg)
         body = self.original
@@ -96,6 +104,9 @@ class Pipeline(unittest.TestCase):
         self.assertEqual(result['image_sha256'], api.sha(raw))
         self.assertTrue(any(raw[:4096]))
         self.assertLessEqual(len(raw), 12288)
+        self.assertEqual(raw[4100:4104],b'M6GL')
+        self.assertEqual(int.from_bytes(raw[4104:4108],'little'),api.LOADER_VERSION)
+        self.assertEqual(int.from_bytes(raw[4108:4112],'little'),0)
 
     def test_p1_is_opt_in_and_round_trips_only_with_its_own_layout(self):
         cfg = api.profile(self.cfg, p1=True)
@@ -116,6 +127,10 @@ class Pipeline(unittest.TestCase):
         self.assertEqual(report['flat_capacity'], 368*1024)
         self.assertEqual(report['loader_va'], hex(normal['loader']))
         raw = out/'bootstrap.bin'
+        raw_bytes = raw.read_bytes()
+        self.assertEqual(raw_bytes[4100:4104], b'M6GL')
+        self.assertEqual(int.from_bytes(raw_bytes[4104:4108], 'little'), api.LOADER_VERSION)
+        self.assertEqual(int.from_bytes(raw_bytes[4108:4112], 'little'), 1)
         edited = api.insert(cfg, original, raw)
         self.assertEqual(report['window_sha256'], api.sha(edited[start:end]))
         delta = api.plugin(cfg, original, edited)
@@ -124,7 +139,8 @@ class Pipeline(unittest.TestCase):
             api.replay(normal, original, delta)
         with self.assertRaises(ValueError):
             api.insert(normal, original, raw)
-        for pos in (start-1, start+4092, start+4096, end):
+        for pos in (start-1, start+4092, start+4096, start+4100,
+                    start+4104, start+4108, end):
             bad = bytearray(edited)
             bad[pos] ^= 1
             with self.assertRaises(ValueError):

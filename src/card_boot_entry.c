@@ -22,8 +22,9 @@ _Static_assert(FX_CARD_PAYLOAD_ADDRESS + FX_CARD_PAYLOAD_CAPACITY + 3u * FX_BOOT
                       FX_CARD_BOOT_FLAG_PIE_DDR | FX_CARD_BOOT_FLAG_MULTI_ROOT | \
                       FX_CARD_BOOT_FLAG_PROGRESS_LEASE | FX_CARD_BOOT_FLAG_LOADER_VERSION)
 #ifndef FX_BOOT_LOADER_VERSION
-#define FX_BOOT_LOADER_VERSION FX_LOADER_VERSION_PACK(0u, 1u, 8u, 0u)
+#error "FX_BOOT_LOADER_VERSION must be supplied by the build"
 #endif
+_Static_assert(FX_BOOT_LOADER_VERSION != 0u, "loader version must not be zero");
 #ifndef FX_BOOT_DDR_MIN
 #define FX_BOOT_DDR_MIN UINT64_C(0xa00000000)
 #endif
