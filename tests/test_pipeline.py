@@ -32,6 +32,50 @@ class Pipeline(unittest.TestCase):
         with self.assertRaises(ValueError):
             api.stock_body(cfg, self.original)
 
+    def test_loader_version_source(self):
+        self.assertEqual(api.LOADER_VERSION, 0x00010500)
+        self.assertEqual(api.packed_loader_version('0.1.5-rc.2'), 0x00010582)
+        for bad in ('', 'v0.1.5', '0.1', '0.1.256',
+                    '0.1.5-alpha.0', '0.1.5-beta.64', '0.0.0'):
+            with self.assertRaises(ValueError):
+                api.packed_loader_version(bad)
+
+    def test_build_always_writes_version_header(self):
+        cfg = api.profile(self.cfg)
+        eg = self.raw.with_suffix('.bi')
+        eg.write_bytes(api.member(self.original))
+        out = eg.parent/'build'
+        with patch.object(api, 'stock_body', return_value=self.original), \
+             patch.object(api, 'link_loader', return_value=b'test'):
+            api.build(cfg, out, eg)
+        asm = (out/'boot_trampoline.S').read_text()
+        self.assertIn('.ascii "M6GL"', asm)
+        self.assertIn(f'.word {api.LOADER_VERSION:#x}', asm)
+        header = (out/'card_boot_profile.h').read_text()
+        self.assertIn(f'#define FX_BOOT_LOADER_VERSION {api.LOADER_VERSION:#x}u', header)
+
+    def test_version_header_validation(self):
+        start, end, hook = api.windows(self.p)
+        raw = bytearray(end-start)
+        raw[:4] = api.branch(self.p['loader'], self.p['loader']+24)
+        raw[4:8] = b'M6GL'
+        raw[8:12] = api.LOADER_VERSION.to_bytes(4, 'little')
+        raw[12:16] = bytes(4)
+        path = self.raw.with_name('versioned.bin')
+        path.write_bytes(raw)
+        path.with_suffix('.json').write_bytes(api.encoded(api.manifest(self.p, bytes(raw), api.sha(self.original))))
+        body = api.insert(self.p, self.original, path)
+        for pos in (start, start+8, start+12):
+            bad = bytearray(body)
+            bad[pos] ^= 1
+            with self.assertRaises(ValueError):
+                api.validate_changes(self.p, self.original, bad)
+        raw[:4] = api.branch(self.p['loader'], self.p['loader']+12)
+        raw[4:16] = bytes(12)
+        path.write_bytes(raw)
+        path.with_suffix('.json').write_bytes(api.encoded(api.manifest(self.p, bytes(raw), api.sha(self.original))))
+        api.insert(self.p, self.original, path)
+
     def test_profile_identity(self):
         cfg = api.profile(self.cfg)
         body = self.original

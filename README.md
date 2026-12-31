@@ -2,6 +2,8 @@
 
 > [!WARNING]
 > **v0.1.5 预发布版（Pre-release）。** 在 v0.1.4 基础上新增 ABI 3 向后兼容的 Loader 版本号透传（供 `M6GA-Fenestra v0.3.0-alpha.2+` 在「关于 Fenestra」与启动日志中显示）。
+>
+> **2026-12-31 重新发布：** `zplugin` 已重新构建，Loader 入口加入 `M6GL` 固定版本头（`0x00010500`）。源码改为通过根目录 `VERSION` 在编译时强制写入同一版本号；详见 [固定版本头](docs/build.md#固定版本头)。
 
 Loader 校验完整原厂 C2.01 EG 和 CRC16 后，用去掉末尾两个字节的原厂正文计算交接摘要，恢复 v0.1.1 的 `P_236BBD`。推荐搭配 [Z63RT v0.1.5](https://github.com/Make-Z63-Great-Again/z63-runtime/releases/tag/v0.1.5) 或 `M6GA-Fenestra v0.3.0-alpha.2+` 使用。仅接受 `P_D78E4D` 的旧 Port 需要重新构建，改文件名无效。
 
