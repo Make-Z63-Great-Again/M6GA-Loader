@@ -1,5 +1,7 @@
 """No Nikon inputs are needed for the mutation and rejection tests."""
 from pathlib import Path
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -32,50 +34,6 @@ class Pipeline(unittest.TestCase):
         with self.assertRaises(ValueError):
             api.stock_body(cfg, self.original)
 
-    def test_loader_version_source(self):
-        self.assertEqual(api.LOADER_VERSION, 0x00010700)
-        self.assertEqual(api.packed_loader_version('0.1.7-rc.2'), 0x00010782)
-        for bad in ('', 'v0.1.7', '0.1', '0.1.256',
-                    '0.1.7-alpha.0', '0.1.7-beta.64', '0.0.0'):
-            with self.assertRaises(ValueError):
-                api.packed_loader_version(bad)
-
-    def test_build_always_writes_version_header(self):
-        cfg = api.profile(self.cfg)
-        eg = self.raw.with_suffix('.bi')
-        eg.write_bytes(api.member(self.original))
-        out = eg.parent/'build'
-        with patch.object(api, 'stock_body', return_value=self.original), \
-             patch.object(api, 'link_loader', return_value=b'test'):
-            api.build(cfg, out, eg)
-        asm = (out/'boot_trampoline.S').read_text()
-        self.assertIn('.ascii "M6GL"', asm)
-        self.assertIn(f'.word {api.LOADER_VERSION:#x}', asm)
-        header = (out/'card_boot_profile.h').read_text()
-        self.assertIn(f'#define FX_BOOT_LOADER_VERSION {api.LOADER_VERSION:#x}u', header)
-
-    def test_version_header_validation(self):
-        start, end, hook = api.windows(self.p)
-        raw = bytearray(end-start)
-        raw[:4] = api.branch(self.p['loader'], self.p['loader']+24)
-        raw[4:8] = b'M6GL'
-        raw[8:12] = api.LOADER_VERSION.to_bytes(4, 'little')
-        raw[12:16] = bytes(4)
-        path = self.raw.with_name('versioned.bin')
-        path.write_bytes(raw)
-        path.with_suffix('.json').write_bytes(api.encoded(api.manifest(self.p, bytes(raw), api.sha(self.original))))
-        body = api.insert(self.p, self.original, path)
-        for pos in (start, start+8, start+12):
-            bad = bytearray(body)
-            bad[pos] ^= 1
-            with self.assertRaises(ValueError):
-                api.validate_changes(self.p, self.original, bad)
-        raw[:4] = api.branch(self.p['loader'], self.p['loader']+12)
-        raw[4:16] = bytes(12)
-        path.write_bytes(raw)
-        path.with_suffix('.json').write_bytes(api.encoded(api.manifest(self.p, bytes(raw), api.sha(self.original))))
-        api.insert(self.p, self.original, path)
-
     def test_profile_identity(self):
         cfg = api.profile(self.cfg)
         body = self.original
@@ -104,11 +62,115 @@ class Pipeline(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'manifest'):
             api.insert(self.p, self.original, self.raw)
 
+    def test_qemu_window_is_not_a_release_loader(self):
+        cfg = api.profile(self.cfg)
+        digest = api.sha(self.original)
+        raw = b'R' + bytes(4095) + b'BOOT'
+        report = api.reader_manifest(cfg, raw, digest)
+        self.assertEqual(report['flat_capacity'], 368*1024)
+        self.assertEqual(report['entry_va'], hex(cfg['loader']))
+        self.assertEqual(report['window_sha256'], api.sha(raw.ljust(12288, b'\0')))
+        changed = api.reader_manifest(cfg, b'X'+raw[1:], digest)
+        self.assertNotEqual(report['window_sha256'], changed['window_sha256'])
+        self.raw.write_bytes(raw)
+        self.raw.with_suffix('.json').write_bytes(api.encoded(report))
+        with self.assertRaisesRegex(ValueError, 'manifest'):
+            api.insert(cfg, self.original, self.raw)
+        for bad in (bytes(4096)+b'BOOT', raw[:4097], raw[:4096]+bytes(4), raw+bytes(8192)):
+            with self.assertRaisesRegex(ValueError, 'reader window'):
+                api.reader_manifest(cfg, bad, digest)
+
+    def test_qemu_reader_links_below_the_original_entry(self):
+        if not all(shutil.which(t) for t in ('clang','ld.lld','llvm-objcopy','llvm-nm')):
+            self.skipTest('LLVM tools unavailable')
+        cfg = api.profile(self.cfg)
+        eg = self.raw.with_suffix('.bi')
+        eg.write_bytes(api.member(self.original))
+        out = eg.parent/'qemu'
+        with patch.object(api, 'stock_body', return_value=self.original):
+            result = api.build(cfg, out, eg, qemu_prefix=True)
+        self.assertTrue(result['qemu_only'])
+        self.assertEqual((out/'qemu-window.json').read_bytes(), api.encoded(result))
+        self.assertFalse((out/'bootstrap.bin').exists())
+        self.assertFalse((out/'bootstrap.json').exists())
+        raw = (out/'qemu-window.bin').read_bytes()
+        self.assertEqual(result['image_sha256'], api.sha(raw))
+        self.assertTrue(any(raw[:4096]))
+        self.assertLessEqual(len(raw), 12288)
+
+    def test_p1_is_opt_in_and_round_trips_only_with_its_own_layout(self):
+        cfg = api.profile(self.cfg, p1=True)
+        normal = api.profile(self.cfg)
+        start, end, hook = api.windows(cfg)
+        self.assertEqual((start, end, hook), (0x9c000, 0x9f000, 0xc06ef0))
+        eg = self.raw.with_suffix('.bi')
+        out = eg.parent/'p1'
+        with self.assertRaisesRegex(ValueError, 'one reader layout'):
+            api.build(cfg, out, eg, qemu_prefix=True)
+        if not all(shutil.which(t) for t in ('clang','ld.lld','llvm-objcopy','llvm-nm')):
+            self.skipTest('LLVM tools unavailable')
+        original = bytes(hook+16)
+        eg.write_bytes(api.member(original))
+        with patch.object(api, 'stock_body', return_value=original):
+            report = api.build(cfg, out, eg)
+        self.assertTrue(report['p1'])
+        self.assertEqual(report['flat_capacity'], 368*1024)
+        self.assertEqual(report['loader_va'], hex(normal['loader']))
+        raw = out/'bootstrap.bin'
+        edited = api.insert(cfg, original, raw)
+        self.assertEqual(report['window_sha256'], api.sha(edited[start:end]))
+        delta = api.plugin(cfg, original, edited)
+        self.assertEqual(api.replay(cfg, original, delta), edited)
+        with self.assertRaises(ValueError):
+            api.replay(normal, original, delta)
+        with self.assertRaises(ValueError):
+            api.insert(normal, original, raw)
+        for pos in (start-1, start+4092, start+4096, end):
+            bad = bytearray(edited)
+            bad[pos] ^= 1
+            with self.assertRaises(ValueError):
+                api.validate_changes(cfg, original, bad)
+
     def test_changed_profile(self):
         edited = self.raw.with_suffix('.toml')
         edited.write_text(self.cfg.read_text().replace('0x401fd000', '0x401fc000'))
         with self.assertRaises(ValueError):
             api.profile(edited)
+
+    def test_stable_a_requires_p1_and_timing(self):
+        for p1, timing in ((False, False), (False, True), (True, False)):
+            with self.subTest(p1=p1, timing=timing), self.assertRaisesRegex(ValueError, 'stable A'):
+                api.build(api.profile(self.cfg, p1=p1), self.raw.parent/'unused',
+                          self.raw, boot_timing=timing, stable_a=True)
+
+    def test_stable_a_version_layout_and_replay(self):
+        if not all(shutil.which(t) for t in ('clang','ld.lld','llvm-objcopy','llvm-nm')):
+            self.skipTest('LLVM tools unavailable')
+        cfg = api.profile(self.cfg, p1=True)
+        start, end, hook = api.windows(cfg)
+        original = bytes(hook+16)
+        eg = self.raw.with_suffix('.bi')
+        eg.write_bytes(api.member(original))
+        for enabled, version in ((False, '0x00010800u'), (True, '0x00010940u')):
+            out = eg.parent/version
+            with self.subTest(enabled=enabled), patch.object(api, 'stock_body', return_value=original):
+                report = api.build(cfg, out, eg, boot_timing=True, stable_a=enabled)
+                header = (out/'card_boot_profile.h').read_text()
+                self.assertEqual('#define FX_BOOT_STABLE_A 1' in header, enabled)
+                self.assertIn('#define FX_BOOT_LOADER_VERSION '+version, header)
+                if enabled and shutil.which('llvm-objdump'):
+                    # A shared prologue can overwrite live LR before P1 checks
+                    # the FILESRV caller. Check the actual AArch64 frame load.
+                    code = subprocess.check_output(
+                        ['llvm-objdump', '-d', '--disassemble-symbols=p1_read', out/'bootstrap.elf'],
+                        text=True)
+                    self.assertRegex(code, r'\bstp\s+x29, x30, \[sp')
+                    self.assertRegex(code, r'\bldr\s+x\d+, \[x29, #(?:0x)?8\]')
+                self.assertEqual(report['capacity'], 12288)
+                self.assertLessEqual(report['loader_bytes'], report['capacity'])
+                edited = api.insert(cfg, original, out/'bootstrap.bin')
+                self.assertEqual(report['window_sha256'], api.sha(edited[start:end]))
+                self.assertEqual(api.replay(cfg, original, api.plugin(cfg, original, edited)), edited)
 
     def test_bad_raw(self):
         for bad in (b'', b'diff', bytes(33)):

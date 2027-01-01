@@ -37,6 +37,42 @@ python loader.py build --profile "$CFG" --eg "$EG" --output "$WORK/release"
 
 `bootstrap.bin` 是链接到指定虚拟地址的裸 AArch64 代码。相邻的 `bootstrap.json` 记录二进制摘要、大小、配置摘要和分支。后续命令同时读取这两个文件，请一起保留。仅复制裸代码到 EG 会遗漏入口分支和 CRC16。不要把裸代码当作卡上的 BOOT 或完整 EG。
 
+### 可选的 P1 根目录预读
+
+默认构建保留 8 KiB 布局。要构建 P1，给 `build`、`zplugin`、`inject`（包括补丁回放）和 `repack` 都加上 `--p1`。一键验证入口 `tools/verify_release.py` 也接受该选项。
+
+```sh
+python loader.py build --p1 --profile "$CFG" --eg "$EG" --output "$WORK/p1"
+```
+
+P1 使用独立清单和 12 KiB 窗口。镜像从 `window_va` 起放置，在偏移 4096 处进入原入口 `loader_va`。按 `capacity` 补零后校验 `window_sha256`。旧版 Port 日志的 Loader CRC 只覆盖末两页。Flat 载荷与跳板共享的上限降为 368 KiB，PIE 上限不变。默认布局拒绝 P1 补丁。P1 也会拒绝缺失额外页标记或入口错位的镜像。
+
+只在 APP_READY、挂载与电源确认后，尝试加速 A 槽 exFAT 的同步 BOOT 打开。Loader 暂时替换内存中的卷读取回调。仅匹配 C2.01 文件服务调用点、栈页、设备和本次路径指针的请求可使用缓存。每次预读最多 128 KiB，不跨簇，只复用全为已删除项的扇区。活动项和结束标记由原厂重新读取。B 槽、卷信息不匹配或缓冲分配失败时使用原厂路径。
+
+预读期间由文件服务检查已映射的卡在位信号。拔卡、换卡、取消、读取失败或回调归属变化会中止本轮，禁止交接缓存结果。在途读取结束后才释放缓冲。该选项默认关闭，仍需真机验证文件服务栈布局、双卡和拔插时序。
+
+### 可选的 R4 确认窗口实验
+
+在独立目录构建 `v0.1.9-rc.4`。三个开关必须同时使用。此版用 LLVM/LLD 22 构建，链接时共享 AArch64 寄存器保存代码。若编译器生成的代码超出窗口，构建应失败。省略 `--stable-a` 可保留原来的计时策略。该分支另含介质失效保护修复，恢复已发布的 v0.1.8 应使用对应发布原件。
+
+```sh
+python loader.py build --profile "$CFG" --eg "$EG" --p1 --boot-timing --stable-a --output "$WORK/r4"
+python loader.py zplugin --profile "$CFG" --eg "$EG" --p1 --loader "$WORK/r4/bootstrap.bin" --output "$WORK/r4/M6GA_C201_Loader_v0.1.9-rc.4.zplugin"
+python loader.py inspect "$WORK/r4/M6GA_C201_Loader_v0.1.9-rc.4.zplugin"
+```
+
+[适用条件、验证范围与日志判读](r4.md)
+
+### 仅供 QEMU 的额外读取页
+
+```sh
+python loader.py build --qemu-prefix --profile "$CFG" --eg "$EG" --output "$WORK/qemu"
+```
+
+此选项单独生成 `qemu-window.bin` 与 `qemu-window.json`。仅用于离线仿真，不生成发行清单。默认构建、注入和回放仍使用原有 8 KiB 限制。模拟器应按清单中的 `window_va` 载入镜像，补零至 `capacity`，按 `window_sha256` 比对整个 12 KiB，再从原 `entry_va` 进入。镜像首字节是读取函数，入口位于镜像内偏移 4096。旧版 Port 的日志 CRC 只覆盖最后两页。
+
+实验将 `read_boot` 放入紧邻入口之前的一页，保留控制页、启动时序、原厂文件服务及校验。Flat 载荷和跳板共用的空间从 372 KiB 减至 368 KiB，验证旧 Flat 包时向宿主解析器传入清单的 `flat_capacity`。PIE 的独立内存上限保持不变。此选项仅验证空间布局，不启用目录预读。
+
 ## 生成和检查 zplugin
 
 ```sh
@@ -106,21 +142,3 @@ python3 loader.py apply --profile profiles/z63-c201.toml \
 ### Z63D v1 格式
 
 本项目自定义的 .z63diff 使用小端序。80 字节文件头包含 8 字节标记（十六进制 5a 36 33 44 01 00 00 00）、两个 uint32 长度和两份 32 字节 SHA-256，均按原件、目标的顺序排列。以 64 KiB 为块，每个变化块最多一条记录，按块号递增。每条记录包含 uint32 绝对偏移、uint32 长度及对应的 XOR 字节，去掉首尾零。原件按目标长度截断或补零。文件最后 32 字节是此前所有字节的 SHA-256。差分体积取决于变化范围。
-
-## 固定版本头
-
-所有新构建都必须在 Loader 入口携带固定版本头，不再提供省略它的构建路径。仓库根目录的 `VERSION` 是唯一版本来源；`build` 读取并校验该文件，同时把同一版本写入生成的 `card_boot_profile.h`（`FX_BOOT_LOADER_VERSION`）和入口跳板。`VERSION` 缺失或格式非法时构建失败；直接编译 `src/card_boot_entry.c` 而没有构建生成的版本宏也会编译失败。
-
-Loader 入口地址处固定布局如下；每行均为 4 字节：
-
-| 入口偏移 | 内容 |
-|---|---|
-| +0 | 跳转到 `fx_card_boot_dispatch` 的分支指令 |
-| +4 | ASCII `M6GL` |
-| +8 | 小端 packed Loader 版本 |
-| +12 | flags，当前写 0 |
-| +16 | 原厂首条指令及返回原有后续流程的分支 |
-
-入口第一条分支会跳过 `M6GL` 头到 dispatch。`M6GL` 版本与运行时 `FxCardPayloadBoot.reserved` 使用相同的打包格式：bits `[31:24]=major`、`[23:16]=minor`、`[15:8]=patch`、`[7:0]=pre`；`pre` 为 `0` 表示正式版，`1..63` / `64..127` / `128..191` 分别表示 `alpha.N` / `beta.N` / `rc.N`。
-
-`zplugin` 生成与回放会校验版本头中的魔数、版本和 flags；为兼容已发布且已安装的旧版本，仍可读取不带该头的旧镜像和旧插件。新构建不能再产生无头镜像。

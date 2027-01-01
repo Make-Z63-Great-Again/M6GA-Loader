@@ -2,7 +2,6 @@
 from binascii import crc_hqx
 import json
 from pathlib import Path
-import re
 from tempfile import TemporaryDirectory
 import tomllib
 
@@ -21,7 +20,7 @@ REVIEWED_PROFILES = {
 }
 
 
-def profile(path):
+def profile(path, *, p1=False):
     p = tomllib.loads(read_bounded(path, 65536).decode())
     pin = REVIEWED_PROFILES.get((p['model'], p['firmware']))
     if not pin:
@@ -38,39 +37,19 @@ def profile(path):
         raise ValueError('unsupported ABI or drive order')
     if sha(encoded(p)) != pin:
         raise ValueError('unreviewed profile changes, check the audited profile')
+    if p1:
+        # This is an explicit variant of the pinned stock profile. Keep its entry fixed.
+        p['p1'] = True
     return p
 
 
-VERSION_FILE = Path(__file__).resolve().parents[1] / 'VERSION'
-
-
-def packed_loader_version(text):
-    """Parse MAJOR.MINOR.PATCH[-alpha|beta|rc.N] into the M6GL/runtime format."""
-    match = re.fullmatch(r'(\d+)\.(\d+)\.(\d+)(?:-(alpha|beta|rc)\.(\d+))?',
-                         text.strip())
-    if not match:
-        raise ValueError('invalid loader VERSION; expected '
-                         'MAJOR.MINOR.PATCH or MAJOR.MINOR.PATCH-alpha.N|beta.N|rc.N')
-    major, minor, patch = (int(match.group(i)) for i in (1, 2, 3))
-    if max(major, minor, patch) > 255:
-        raise ValueError('loader VERSION component out of range')
-    pre = 0
-    if match.group(4):
-        number = int(match.group(5))
-        if not 1 <= number <= 63:
-            raise ValueError('loader VERSION prerelease number out of range')
-        pre = {'alpha': 0, 'beta': 64, 'rc': 128}[match.group(4)] + number
-    packed = (major << 24) | (minor << 16) | (patch << 8) | pre
-    if not packed:
-        raise ValueError('loader VERSION must not be zero')
-    return packed
-
-
-LOADER_VERSION = packed_loader_version(
-    read_bounded(VERSION_FILE, 64).decode('ascii'))
-
-
-def build(p, out, eg):
+def build(p, out, eg, *, qemu_prefix=False, boot_timing=False, stable_a=False):
+    if stable_a and not (p.get('p1') and boot_timing):
+        raise ValueError('stable A requires --p1 --boot-timing')
+    if boot_timing and not p.get("p1"):
+        raise ValueError("boot timing requires the P1 layout")
+    if p.get('p1') and qemu_prefix:
+        raise ValueError('choose one reader layout')
     original = read_bounded(eg, p['body_bytes']+2)
     # Authenticate the whole stock member, hand off only its original body identity.
     digest = sha(stock_body(p, original))
@@ -79,7 +58,12 @@ def build(p, out, eg):
     out.mkdir(parents=True, exist_ok=False)
     out = out.resolve()
     fields = ''.join(f'#define FX_BOOT_{k} {v:#x}\n' for k, v in p['native'].items())
-    fields += f'#define FX_BOOT_LOADER_VERSION {LOADER_VERSION:#x}u\n'
+    if boot_timing:
+        fields += '#define FX_BOOT_TIMING 1\n'
+        if stable_a:
+            fields += '#define FX_BOOT_STABLE_A 1\n#define FX_BOOT_LOADER_VERSION 0x00010940u\n'
+        else:
+            fields += '#define FX_BOOT_LOADER_VERSION 0x00010800u\n'
     (out/'card_boot_profile.h').write_text(
         '#include <stdint.h>\n' + fields +
         f'#define FX_BOOT_DDR_MIN UINT64_C({p["ddr_min"]:#x})\n'
@@ -97,29 +81,50 @@ def build(p, out, eg):
 .global fx_card_boot_entry
 fx_card_boot_entry:
 b fx_card_boot_dispatch
-.ascii "M6GL"
-.word {LOADER_VERSION:#x}
-.word 0
 .text
 .global fx_card_boot_original
 fx_card_boot_original:
 .inst {p['original_word']:#x}
 b fx_card_boot_continue
 """, encoding='ascii')
-    raw = link_loader(out, asm, p['dispatch']+4, loader=p['loader'], control=p['control'])
+    raw = link_loader(out, asm, p['dispatch']+4, loader=p['loader'], control=p['control'],
+                      qemu_prefix=qemu_prefix, p1=p.get('p1', False), stable_a=stable_a)
+    if qemu_prefix:
+        result = reader_manifest(p, raw, digest)
+        atomic_new(out/'qemu-window.json', encoded(result))
+        return result
     result = manifest(p, raw, digest)
     atomic_new(out/'bootstrap.json', encoded(result))
     return result
 
 
+def reader_manifest(p, raw, digest):
+    # Only the experimental build uses the QEMU manifest and filenames.
+    start = p['loader'] - 4096
+    capacity = p['control'] - start
+    if (capacity != 12288 or start - p['arena'] != 0x5c000 or
+            not 4100 <= len(raw) <= capacity or not any(raw[:4096]) or not any(raw[4096:4100])):
+        raise ValueError('invalid reader window')
+    return dict(qemu_only=True, profile_sha256=sha(encoded(p)), application_sha256=digest,
+                entry_va=hex(p['loader']), window_va=hex(start), capacity=capacity,
+                flat_capacity=start-p['arena'], image_bytes=len(raw), image_sha256=sha(raw),
+                window_sha256=sha(raw.ljust(capacity, b'\0')))
+
+
 def manifest(p, raw, digest):
+    extra = {}
+    start, end, _ = windows(p)
+    if p.get('p1'):
+        window = reader_manifest(p, raw, digest)
+        extra = dict(p1=True, window_va=window['window_va'], flat_capacity=window['flat_capacity'],
+                     window_sha256=window['window_sha256'])
     return dict(profile_sha256=sha(encoded(p)), loader_sha256=sha(raw), loader_bytes=len(raw),
                 loader_va=hex(p['loader']), hook_va=hex(p['dispatch']),
                 branch_le=branch(p['dispatch'], p['loader']).hex(),
-                capacity=p['control']-p['loader'], loader_abi=p['loader_abi'],
+                capacity=end-start, loader_abi=p['loader_abi'],
                 payload_abi=p['payload_abi'], boot_drives=p['boot_drives'],
                 target='P_'+digest[:6].upper(),
-                application_sha256=digest, includes_crc16=False)
+                application_sha256=digest, includes_crc16=False, **extra)
 
 
 def stock_body(p, data):
@@ -135,7 +140,7 @@ def stock_body(p, data):
 
 def windows(p):
     base = p['base']
-    return p['loader']-base, p['control']-base, p['dispatch']-base
+    return p['loader']-base-(4096 if p.get('p1') else 0), p['control']-base, p['dispatch']-base
 
 
 def member(body):
@@ -144,14 +149,9 @@ def member(body):
 
 def validate_changes(p, original, edited):
     start, end, hook = windows(p)
-    new_header = edited[start+4:start+8] == b'M6GL'
-    if new_header:
-        if edited[start:start+4] != branch(p['loader'], p['loader']+24):
-            raise ValueError('misplaced loader version entry')
-        if int.from_bytes(edited[start+8:start+12], 'little') != LOADER_VERSION:
-            raise ValueError('invalid loader version header')
-        if int.from_bytes(edited[start+12:start+16], 'little') != 0:
-            raise ValueError('invalid loader version flags')
+    if p.get('p1') and (not any(edited[start:start+4092]) or edited[start+4092:start+4096] != b'FP1\x01' or
+                        edited[start+4096:start+4100] != branch(p['loader'], p['loader']+12)):
+        raise ValueError('missing P1 page or misplaced entry')
     if (len(edited) != len(original) or edited[:start] != original[:start] or
             edited[end:hook] != original[end:hook] or edited[hook+4:] != original[hook+4:] or
             edited[start:end] == original[start:end] or

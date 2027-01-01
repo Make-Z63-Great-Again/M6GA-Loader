@@ -18,6 +18,13 @@
 #define FX_BOOT_OPEN_TRACE_ADDRESS   (FX_BOOT_CONTROL_ADDRESS + 60u)
 #define FX_BOOT_POWER_DIAG_ADDRESS   (FX_BOOT_CONTROL_ADDRESS + 68u)
 enum { FX_BOOT_MOUNT_PENDING = 0u, FX_BOOT_MOUNT_READY = 1u, FX_BOOT_MOUNT_FAILED = 2u };
+#ifdef FX_BOOT_P1
+/* Slot A may report ready before CardMountComplete. Only its own completion clears this bit. */
+enum { P1_A_PENDING=23u };
+enum { P1_HELD, P1_FREE, P1_UNKNOWN };
+enum { P1_OPEN_NORMAL, P1_OPEN_MOUNT, P1_OPEN_STABLE_A };
+enum { P1_INVALID, P1_BUSY_SAMPLE, P1_QUIET_SAMPLE };
+#endif
 #define FX_BOOT_LOADER_ABI           3u
 #define FX_BOOT_DRIVE_MAGIC          UINT32_C(0x46584400)
 #ifndef FX_BOOT_ALIAS_ADDRESS
@@ -51,6 +58,34 @@ void *fx_card_boot_allocate(void *,uint32_t);
 void fx_card_boot_release(void *,void *);
 int32_t fx_card_boot_open(void *,const char *,uint32_t);
 uint32_t fx_card_boot_read_native(void *,int32_t,void *,uint32_t,uint32_t *);
+
+/* Only for validated PIE in owned RAM. read_boot aligns the file to 512 bytes.
+ * Header, file and memory lengths are multiples of four, not necessarily eight. */
+static inline void fx_card_boot_init_pie(void *base, const void *payload,
+                                         uint32_t file_data, uint32_t total_mem) {
+    typedef uint32_t Word __attribute__((__may_alias__));
+    Word *dst = (Word *)base;
+    const Word *src = (const Word *)payload;
+    uint32_t i = 0;
+#ifdef FX_BOOT_P1
+    /* Keep four-byte alignment for the 52-byte PIE header. */
+    for (; i + 8u <= file_data / 4u; i += 8u) {
+        Word a=src[i], b=src[i+1], c=src[i+2], d=src[i+3];
+        dst[i]=a; dst[i+1]=b; dst[i+2]=c; dst[i+3]=d;
+        a=src[i+4]; b=src[i+5]; c=src[i+6]; d=src[i+7];
+        dst[i+4]=a; dst[i+5]=b; dst[i+6]=c; dst[i+7]=d;
+    }
+#endif
+    for (; i < file_data / 4u; ++i) dst[i] = src[i];
+#ifdef FX_BOOT_P1
+    for (; i + 8u <= total_mem / 4u; i += 8u) {
+        dst[i] = dst[i+1] = dst[i+2] = dst[i+3] = 0;
+        dst[i+4] = dst[i+5] = dst[i+6] = dst[i+7] = 0;
+    }
+#endif
+    for (; i < total_mem / 4u; ++i) dst[i] = 0;
+}
+
 #if defined(FX_Z63_DIAG) || defined(FX_Z63_ASYNC_BOOT)
 #include "platform/z63_c201/z63_boot_read.h"
 /* Caller guarantees [p, p + ((bytes + 63u) & ~63u)) is valid and 64 B aligned. */

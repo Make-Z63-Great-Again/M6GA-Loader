@@ -83,6 +83,10 @@ void *fx_card_boot_allocate(void *unused,uint32_t bytes) {
 }
 
 __attribute__((noinline))
+#ifdef FX_BOOT_STABLE_A
+/* Share the P1 page with the reader that releases in-flight buffers. */
+__attribute__((section(".text.p1_reader")))
+#endif
 void fx_card_boot_release(void *unused,void *memory) {
     (void)unused;
     NATIVE(FX_BOOT_FREE,void (*)(void *))(memory);
